@@ -39937,19 +39937,23 @@ var CC_SYNC_VERSION = 'sync-v2';
   var rcMemo = { from: null, stamp: '', map: null };
   function roundTally(from) {
     if (typeof roundsFor !== 'function' || typeof roundStaffNames !== 'function') return {};
-    var all = [].concat(roundsFor('fall') || [], roundsFor('hapi') || []);
+    var all = [];
+    ['fall', 'hapi'].forEach(function (k) { (roundsFor(k) || []).forEach(function (r) { all.push({ r: r, kind: k }); }); });
     var stamp = all.length + '|' + (typeof MASTER_STAFF !== 'undefined' ? MASTER_STAFF.length : 0) + '|' + Object.keys(state.staffNameMap || {}).length;
     if (rcMemo.map && rcMemo.from === from && rcMemo.stamp === stamp) return rcMemo.map;
     var map = {};
-    all.forEach(function (r) {
+    all.forEach(function (w) {
+      var r = w.r, items = (w.kind === 'fall' ? (typeof FALL_ROUND_ITEMS !== 'undefined' ? FALL_ROUND_ITEMS : []) : (typeof HAPI_ROUND_ITEMS !== 'undefined' ? HAPI_ROUND_ITEMS : []));
+      var missed = items.filter(function (it) { return String((r.items || {})[it.key] || '').toLowerCase() === 'no'; }).map(function (it) { return it.label; });
       var m = String(r.date || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
       var iso = m ? m[3] + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2) : String(r.date || '').slice(0, 10);
       if (!iso || iso < from) return;
       var seen = {};
       roundStaffNames(r).forEach(function (n) {
         if (seen[n]) return; seen[n] = 1;
-        var o = map[n] || (map[n] = { n: 0, pass: 0 });
+        var o = map[n] || (map[n] = { n: 0, pass: 0, L: [] });
         o.n++; if (r.compliant) o.pass++;
+        o.L.push({ date: iso, kind: w.kind, ok: !!r.compliant, missed: missed, notes: r.notes || '' });
       });
     });
     rcMemo = { from: from, stamp: stamp, map: map };
@@ -40044,6 +40048,27 @@ var CC_SYNC_VERSION = 'sync-v2';
     var from = cutoff(days);
     var misses = sc().obs.filter(function (o) { return o.name === name && !o.pass && o.date >= from; })
       .sort(function (a, b) { return a.date < b.date ? 1 : -1; }).slice(0, 12);
+    var rl = ((roundTally(from)[name] || {}).L || []).slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    var fmt = function (d) { return d.slice(5, 7) + '/' + d.slice(8, 10); };
+    var kn = function (k) { return k === 'fall' ? 'Fall' : 'HAPI'; };
+    var rMiss = rl.filter(function (x) { return !x.ok; });
+    var rGood = rl.filter(function (x) { return x.ok; });
+    var run = 0, best = 0; rl.slice().reverse().forEach(function (x) { run = x.ok ? run + 1 : 0; if (run > best) best = run; });
+    var itemTally = {}; rMiss.forEach(function (x) { x.missed.forEach(function (i) { itemTally[i] = (itemTally[i] || 0) + 1; }); });
+    var topItems = Object.keys(itemTally).sort(function (a, b) { return itemTally[b] - itemTally[a]; }).slice(0, 4).map(function (i) { return esc(i) + ' ×' + itemTally[i]; });
+    var obsGood = sc().obs.filter(function (o) { return o.name === name && o.pass && o.date >= from; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; }).slice(0, 8);
+    var att = ((state.absenceLog || {})[name] || []).filter(function (e) { return e.date >= from; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    var missHtml =
+      (rMiss.length ? '<li><b>Fall / HAPI rounds missed (' + rMiss.length + ' of ' + rl.length + '):</b><ul>' + rMiss.slice(0, 10).map(function (x) {
+        return '<li>' + esc(fmt(x.date)) + ' — ' + kn(x.kind) + ' round' + (x.missed.length ? ': ' + x.missed.map(esc).join(', ') : ' not compliant') + '</li>'; }).join('') +
+        (rMiss.length > 10 ? '<li>+ ' + (rMiss.length - 10) + ' more</li>' : '') + '</ul>' + (topItems.length ? '<div>Most-missed items: ' + topItems.join(' · ') + '</div>' : '') + '</li>' : '') +
+      misses.map(function (o) { return '<li>' + esc(o.date) + ' — ' + esc(cat(o.cat).label) + (o.mins != null ? ' (' + o.mins + ' min)' : '') + (o.note ? ' — ' + esc(o.note) : '') + '</li>'; }).join('') +
+      att.map(function (e) { return '<li>' + esc(e.date) + ' — ' + esc(e.type === 'tardy' ? 'Tardy' : e.type === 'ncns' ? 'No call / no show' : 'Call-out') + (e.hours ? ' (' + e.hours + ' h)' : '') + (e.reason ? ' — ' + esc(e.reason) : '') + '</li>'; }).join('');
+    var goodHtml =
+      (rGood.length ? '<li><b>Compliant Fall / HAPI rounds: ' + rGood.length + ' of ' + rl.length + '</b>' + (best >= 3 ? ' — best streak ' + best + ' in a row' : '') +
+        ' (latest ' + rGood.slice(0, 5).map(function (x) { return esc(fmt(x.date)) + ' ' + kn(x.kind); }).join(', ') + ')</li>' : '') +
+      obsGood.map(function (o) { return '<li>' + esc(o.date) + ' — ' + esc(cat(o.cat).label) + (o.mins != null ? ' (' + o.mins + ' min)' : '') + (o.note ? ' — ' + esc(o.note) : '') + '</li>'; }).join('') +
+      (!att.length ? '<li>No tardies or call-outs in this period</li>' : '');
     var rows = CATS.filter(function (c) { return c.roles.indexOf(s.job) >= 0; }).map(function (c) {
       var x = m.cats[c.key];
       return '<tr><td>' + esc(c.label) + '</td><td>' + (x.n ? x.pass + ' / ' + x.n : '—') + '</td><td>' + (x.pct == null ? '—' : x.pct + '%') + '</td><td>' + (c.key === 'bell' ? '≤ ' + t.bellMins + ' min' : t.pct + '%') + '</td></tr>';
@@ -40059,7 +40084,8 @@ var CC_SYNC_VERSION = 'sync-v2';
       '<tr><td>Morning-audit misses</td><td colspan="3">' + m.audits + ' (' + m.auditsOpen + ' still open)</td></tr>' +
       '<tr><td>Tardies / bank hours (YTD)</td><td colspan="3">' + m.tardyYtd + ' tardies · ' + m.bankYtd + ' h bank used</td></tr>' +
       '<tr><td>Coaching sessions (90 d)</td><td colspan="3">' + m.coach90 + (m.lastCoach ? ' · last ' + esc(m.lastCoach) : '') + '</td></tr></table>' +
-      '<h2>Recent misses</h2>' + (misses.length ? '<ul>' + misses.map(function (o) { return '<li>' + esc(o.date) + ' — ' + esc(cat(o.cat).label) + (o.mins != null ? ' (' + o.mins + ' min)' : '') + (o.note ? ' — ' + esc(o.note) : '') + '</li>'; }).join('') + '</ul>' : '<div>None logged.</div>') +
+      '<h2>Specific misses</h2>' + (missHtml ? '<ul>' + missHtml + '</ul>' : '<div>None in this period.</div>') +
+      '<h2>Doing well — recognize this</h2>' + (goodHtml ? '<ul>' + goodHtml + '</ul>' : '<div>No data yet.</div>') +
       '<h2>What gets in the way? (their words)</h2><div class="l"></div><div class="l"></div>' +
       '<h2>Expectation agreed / action plan</h2><div class="l"></div><div class="l"></div><div class="l"></div>' +
       '<h2>Re-check date</h2><div class="l"></div>' +
@@ -40221,7 +40247,7 @@ var CC_SYNC_VERSION = 'sync-v2';
       '<div style="font-size:11px;color:var(--text3);margin-bottom:6px;">Each agency nurse needs every item signed off plus a passing quiz. Anyone incomplete after their first shifts should be your first conversation.</div>' + rows + '</div>';
   }
 
-  window.ccScorecard = { render: render, metrics: metrics, version: 1 };
+  window.ccScorecard = { render: render, metrics: metrics, print11: print11, version: 1 };
   function arm() { render(); }
   if (document.readyState === 'complete') setTimeout(arm, 3300); else window.addEventListener('load', function () { setTimeout(arm, 3300); });
 })();
