@@ -117,6 +117,18 @@
       var pass = rows.filter(function (o) { return o.pass; }).length;
       out.cats[c.key] = { n: rows.length, pass: pass, pct: rows.length ? Math.round(pass / rows.length * 100) : null };
     });
+    // Monthly quality (Quality Metrics import): BCMA scanning + pain reassessment per person.
+    // Sums every month that overlaps the selected range; pain folds into the Pain reass column.
+    var qd = (state.qualityData || {})[name] || {}, fm = from.slice(0, 7), sc_n = 0, sc_p = 0, pn_n = 0, pn_p = 0, qmonths = [];
+    Object.keys(qd).forEach(function (mk) {
+      if (mk < fm) return; var q = qd[mk] || {};
+      if (q.scanTotal > 0) { sc_n += +q.scanTotal; sc_p += +(q.scans || 0); }
+      if (q.painTotal > 0) { pn_n += +q.painTotal; pn_p += +(q.pain || 0); }
+      if (q.scanTotal > 0 || q.painTotal > 0) qmonths.push(mk);
+    });
+    out.bcma = { n: sc_n, pass: sc_p, pct: sc_n ? Math.round(sc_p / sc_n * 100) : null };
+    out.qMonths = qmonths.sort();
+    if (pn_n) { var pr = out.cats.painreas; pr.n += pn_n; pr.pass += pn_p; pr.pct = Math.round(pr.pass / pr.n * 100); out.painMonthly = { n: pn_n, pass: pn_p }; }
     var rt = roundTally(from)[name];
     out.rounds = rt || { n: 0, pass: 0 };
     if (rt) {   // fold synced Fall/HAPI rounds into the PLATO round column
@@ -149,12 +161,13 @@
         else if (m.pct < t.pct) { yel++; }
       }
     });
+    if (out.bcma.pct !== null) { if (out.bcma.pct < 85) { red++; why.push('BCMA ' + out.bcma.pct + '%'); } else if (out.bcma.pct <= 95) yel++; }
     if (out.platoFails >= 3) { red++; why.push('PLATO fails ×' + out.platoFails); } else if (out.platoFails >= 1) yel++;
     if (out.auditsOpen >= 2 || out.audits >= 4) { red++; why.push('Audit misses ×' + out.audits); } else if (out.audits >= 2) yel++;
     var tl = (typeof TARDY_WRITEUP_COUNT !== 'undefined' ? TARDY_WRITEUP_COUNT : 3), bl = (typeof ANNUAL_BANK_HOURS !== 'undefined' ? ANNUAL_BANK_HOURS : 56);
     if (out.tardyYtd >= tl || out.bankYtd > bl) { red++; why.push('Attendance'); }
     else if (out.tardyYtd >= tl - 1 || out.bankYtd > bl * 0.75) yel++;
-    var hasData = mine.length || out.rounds.n || out.platoFails || out.audits || out.tardyYtd || out.bankYtd;
+    var hasData = mine.length || out.rounds.n || out.bcma.n || out.painMonthly || out.platoFails || out.audits || out.tardyYtd || out.bankYtd;
     out.red = red; out.yel = yel; out.why = why;
     out.status = !hasData ? 'nodata' : (red >= 2 ? 'coach' : (red === 1 || yel >= 2) ? 'watch' : 'ok');
     return out;
@@ -210,7 +223,9 @@
     var yr0 = new Date().getFullYear() + '-01-01';
     var attAll = ((state.absenceLog || {})[name] || []).filter(function (e) { return e.date >= yr0; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
     var attNew = attAll.filter(function (e) { return e.date >= from; });
-    var missHtml =
+    var bcmaLine = (s.job === 'RN' || s.job === 'LPN') && m.bcma.pct !== null ? '<li><b>BCMA scanning ' + m.bcma.pct + '% (' + m.bcma.pass + ' of ' + m.bcma.n + ')</b> vs 95% goal' + (m.bcma.pct <= 95 ? ' — ' + (m.bcma.n - m.bcma.pass) + ' unscanned' : '') + '</li>' : '';
+    var painLine = m.painMonthly ? '<li><b>Pain reassessment ' + Math.round(m.painMonthly.pass / m.painMonthly.n * 100) + '% (' + m.painMonthly.pass + ' of ' + m.painMonthly.n + ')</b></li>' : '';
+    var missHtml = (m.bcma.pct !== null && m.bcma.pct <= 95 ? bcmaLine : '') + (m.painMonthly && m.painMonthly.pass / m.painMonthly.n < 0.8 ? painLine : '') +
       (rMiss.length ? '<li><b>Fall / HAPI rounds missed (' + rMiss.length + ' of ' + rl.length + '):</b><ul>' + rMiss.slice(0, 10).map(function (x) {
         return '<li>' + esc(fmt(x.date)) + ' — ' + kn(x.kind) + ' round' + (x.missed.length ? ': ' + x.missed.map(esc).join(', ') : ' not compliant') + '</li>'; }).join('') +
         (rMiss.length > 10 ? '<li>+ ' + (rMiss.length - 10) + ' more</li>' : '') + '</ul>' + (topItems.length ? '<div>Most-missed items: ' + topItems.join(' · ') + '</div>' : '') + '</li>' : '') +
@@ -220,7 +235,7 @@
         var note = String(e.note || '').replace(/^UKG( Action)?:\s*/i, '');
         return '<li>' + esc(e.date) + ' — ' + lbl + (e.hours ? ' (' + e.hours + ' h)' : '') + (note && !/^(tardy|absence)$/i.test(note) ? ' — ' + esc(note) : '') + (e.writeUp ? ' — write-up' : '') + '</li>'; }).join('') +
         (attAll.length > 12 ? '<li>+ ' + (attAll.length - 12) + ' more</li>' : '') + '</ul></li>' : '');
-    var goodHtml =
+    var goodHtml = (m.bcma.pct !== null && m.bcma.pct > 95 ? bcmaLine : '') + (m.painMonthly && m.painMonthly.pass / m.painMonthly.n >= 0.8 ? painLine : '') +
       (rGood.length ? '<li><b>Compliant Fall / HAPI rounds: ' + rGood.length + ' of ' + rl.length + '</b>' + (best >= 3 ? ' — best streak ' + best + ' in a row' : '') +
         ' (latest ' + rGood.slice(0, 5).map(function (x) { return esc(fmt(x.date)) + ' ' + kn(x.kind); }).join(', ') + ')</li>' : '') +
       obsGood.map(function (o) { return '<li>' + esc(o.date) + ' — ' + esc(cat(o.cat).label) + (o.mins != null ? ' (' + o.mins + ' min)' : '') + (o.note ? ' — ' + esc(o.note) : '') + '</li>'; }).join('') +
@@ -235,6 +250,7 @@
       '<button onclick="print()">Print</button><h1>1:1 Performance Conversation — ' + esc(disp(name)) + '</h1>' +
       '<div>' + esc(s.job || '') + (isAgency(name) ? ' · Agency' : '') + ' · Last ' + days + ' days · ' + new Date().toLocaleDateString() + '</div>' +
       '<h2>Measures</h2><table><tr><th>Measure</th><th>Met / Observed</th><th>Rate</th><th>Target</th></tr>' + rows +
+      ((s.job === 'RN' || s.job === 'LPN') ? '<tr><td>BCMA scanning (monthly Quality Metrics' + (m.qMonths.length ? ': ' + esc(m.qMonths.join(', ')) : '') + ')</td><td colspan="3">' + (m.bcma.n ? m.bcma.pass + ' / ' + m.bcma.n + ' (' + m.bcma.pct + '%) — goal 95%' : 'no data entered') + '</td></tr>' : '') +
       '<tr><td>Fall / HAPI rounds (synced from Smartsheet)</td><td colspan="3">' + (m.rounds && m.rounds.n ? m.rounds.pass + ' compliant of ' + m.rounds.n + ' (' + Math.round(m.rounds.pass / m.rounds.n * 100) + '%) — included in PLATO round above' : 'none in range') + '</td></tr>' +
       '<tr><td>PLATO fails (weekly tracker)</td><td colspan="3">' + m.platoFails + '</td></tr>' +
       '<tr><td>Morning-audit misses</td><td colspan="3">' + m.audits + ' (' + m.auditsOpen + ' still open)</td></tr>' +
@@ -290,12 +306,13 @@
       return '<tr style="cursor:pointer;" data-sc-open="' + esc(r.s.name) + '"><td style="' + TD + 'font-weight:600;white-space:nowrap;">' + esc(disp(r.s.name)) +
         (isAgency(r.s.name) ? ' <span style="font-size:9px;background:rgba(139,92,246,.25);border-radius:8px;padding:1px 6px;">AGENCY</span>' : '') +
         ' <span style="color:var(--text3);font-size:10px;">' + r.s.job + '</span></td>' + cells +
+        '<td style="' + TD + '">' + ((r.s.job === 'RN' || r.s.job === 'LPN') ? pctCell(m.bcma, 95) : '<span style="color:var(--border);">·</span>') + '</td>' +
         '<td style="' + TD + (m.platoFails ? 'color:var(--red2);font-weight:700;' : 'color:var(--text3);') + '">' + (m.platoFails || '—') + '</td>' +
         '<td style="' + TD + (m.audits ? 'color:var(--amber2);font-weight:700;' : 'color:var(--text3);') + '">' + (m.audits || '—') + '</td>' +
         '<td style="' + TD + '">' + att + '</td>' +
         '<td style="' + TD + '">' + m.coach90 + '</td>' +
         '<td style="' + TD + 'color:' + c[1] + ';font-weight:700;white-space:nowrap;">' + c[0] + '</td></tr>' +
-        (ui.open === r.s.name ? '<tr><td colspan="' + (CATS.length + 6) + '" style="padding:10px 14px;background:rgba(255,255,255,0.03);border-bottom:1px solid var(--border);">' + detail(r.s, m, days) + '</td></tr>' : '');
+        (ui.open === r.s.name ? '<tr><td colspan="' + (CATS.length + 7) + '" style="padding:10px 14px;background:rgba(255,255,255,0.03);border-bottom:1px solid var(--border);">' + detail(r.s, m, days) + '</td></tr>' : '');
     }).join('');
 
     var staffOpts = (MASTER_STAFF || []).filter(function (s) { return ['CA', 'UC', 'RN', 'LPN'].indexOf(s.job) >= 0; })
@@ -323,9 +340,9 @@
       '<select id="sc-range" style="' + IN + '"><option value="7">Last 7 days</option><option value="28">Last 28 days</option><option value="90">Last 90 days</option></select>' +
       '<span style="font-size:11px;color:var(--text3);">Target</span><input id="sc-t-pct" type="number" value="' + t.pct + '" style="' + IN + 'width:60px;"><span style="font-size:11px;color:var(--text3);">% · bell ≤</span><input id="sc-t-bell" type="number" step="0.5" value="' + t.bellMins + '" style="' + IN + 'width:60px;"><span style="font-size:11px;color:var(--text3);">min</span></div></div>' +
       '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;"><thead><tr><th style="' + TH + '">Name</th>' + catCols +
-      '<th style="' + TH + '" title="Times named on the PLATO Weekly fail lists">PLATO fails</th><th style="' + TH + '" title="Morning-audit misses logged against this person">Audit misses</th>' +
+      '<th style="' + TH + '" title="BCMA scanning % from the monthly Quality Metrics data (RN/LPN)">BCMA</th><th style="' + TH + '" title="Times named on the PLATO Weekly fail lists">PLATO fails</th><th style="' + TH + '" title="Morning-audit misses logged against this person">Audit misses</th>' +
       '<th style="' + TH + '" title="Year-to-date tardies · bank hours used">Attend. YTD</th><th style="' + TH + '">Coaching 90d</th><th style="' + TH + '">Status</th></tr></thead><tbody>' +
-      (body || '<tr><td colspan="' + (CATS.length + 6) + '" style="' + TD + 'color:var(--text3);">No staff in this view.</td></tr>') + '</tbody></table></div>' +
+      (body || '<tr><td colspan="' + (CATS.length + 7) + '" style="' + TD + 'color:var(--text3);">No staff in this view.</td></tr>') + '</tbody></table></div>' +
       '<div style="font-size:11px;color:var(--text3);margin-top:8px;">Status: 🔴 two or more red measures (or attendance over the write-up limit) · 🟡 one red or two yellow · measures need 3+ observations to count. Red = more than 10 points under target, yellow = under target.</div></div>' +
 
       onboardCard();
