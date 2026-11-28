@@ -559,7 +559,34 @@ function parseFallRoundPaste(text) {
 // correctly to the directory without editing the underlying imported rows.
 function roundStaffNames(r) {
   const map = state.staffNameMap || {};
-  return [r.staff, r.staff2, r.ca].filter(Boolean).map(n => map[n] || n);
+  return [r.staff, r.staff2, r.ca].filter(Boolean).map(n => map[n] || autoStaffMatch(n) || n);
+}
+
+// Automatic match when the only differences are a middle initial/name order ("Melissa A Sy"
+// or "Sy, Melissa" vs "Sy, Melissa A") or a role suffix ("Lindsay Kelly LPN"). Compares
+// first + last name only; returns the directory name only when exactly one person fits.
+let _autoStaffIdx = null, _autoStaffLen = -1;
+function staffNameKey(n) {
+  let t = String(n || '').toLowerCase().replace(/\b(rn|lpn|ca|pct|ema|uc|bsn)\b\.?/g, ' ');
+  let first, last;
+  if (t.includes(',')) { const [l, f] = t.split(','); last = l; first = f; }
+  else { const w = t.replace(/[^a-z\s'-]/g, ' ').trim().split(/\s+/); last = w.slice(1).join(' '); first = w[0] || ''; if (w.length > 2) { last = w.slice(1).filter(x => x.length > 1).join(' ') || w[w.length-1]; } }
+  const clean = x => String(x || '').replace(/[^a-z\s'-]/g, ' ').trim().split(/\s+/).filter(x => x.length > 1);
+  const f = clean(first), l = clean(last);
+  if (!f.length || !l.length) return '';
+  return f[0] + '|' + l.join(' ');
+}
+function autoStaffMatch(raw) {
+  if (_autoStaffIdx === null || _autoStaffLen !== MASTER_STAFF.length) {
+    _autoStaffIdx = {}; _autoStaffLen = MASTER_STAFF.length;
+    MASTER_STAFF.forEach(st => {
+      const k = staffNameKey(st.name); if (!k) return;
+      (_autoStaffIdx[k] = _autoStaffIdx[k] || []).push(st.name);
+    });
+  }
+  const k = staffNameKey(raw);
+  const hit = k && _autoStaffIdx[k];
+  return hit && hit.length === 1 ? hit[0] : '';
 }
 
 // Simple Levenshtein distance for name-similarity suggestions.
@@ -604,7 +631,7 @@ function getUnmatchedRoundNames() {
   const counts = {};
   [...roundsFor('fall'), ...roundsFor('hapi')].forEach(r => {
     [r.staff, r.staff2, r.ca].filter(Boolean).forEach(raw => {
-      if (dirNames.has(raw) || map[raw] || ignored.has(raw)) return;
+      if (dirNames.has(raw) || map[raw] || ignored.has(raw) || autoStaffMatch(raw)) return;
       counts[raw] = (counts[raw] || 0) + 1;
     });
   });
@@ -614,6 +641,7 @@ function getUnmatchedRoundNames() {
 }
 
 function confirmStaffNameMatch(rawName, canonicalName) {
+  if (!canonicalName) return;
   if (!state.staffNameMap) state.staffNameMap = {};
   state.staffNameMap[rawName] = canonicalName;
   persistSave();
@@ -643,6 +671,7 @@ function renderUnmatchedNamesPanel(containerId) {
         return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-top:1px solid rgba(245,158,11,0.15);">
           <div style="flex:1;min-width:140px;font-size:12px;color:var(--white);">"${u.raw}" <span style="color:var(--text3);">(${u.count} round${u.count===1?'':'s'})</span></div>
           <select id="${selId}" style="background:var(--slate);border:1px solid var(--border);border-radius:4px;padding:3px 6px;color:var(--white);font-size:11px;outline:none;max-width:220px;">
+            ${u.suggestions.length ? '' : '<option value="">— choose staff —</option>'}
             ${u.suggestions.length ? `<optgroup label="Suggested">${u.suggestions.map(s => `<option value="${s.name.replace(/"/g,'&quot;')}">${s.name} (${s.score}% match)</option>`).join('')}</optgroup>` : ''}
             <optgroup label="All Staff">${allStaffSorted.filter(n => !suggestedNames.has(n)).map(n => `<option value="${n.replace(/"/g,'&quot;')}">${n}</option>`).join('')}</optgroup>
           </select>
