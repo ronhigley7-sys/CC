@@ -5180,7 +5180,7 @@ if (new URLSearchParams(location.search).get('vf')) {
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
       <div style="display:flex;gap:8px;align-items:center;">
         <select id="fr-year" onchange="renderFallRounding()" style="background:var(--slate);border:1px solid var(--border);border-radius:4px;padding:5px 8px;color:var(--white);font-size:12px;outline:none;"></select>
-        <span id="fr-total-rounds" style="font-size:11px;color:var(--text3);"></span>
+        <button onclick="ccLoadSyncedRounds(true)" title="Reload rounds synced daily from Smartsheet" style="font-size:11px;padding:4px 10px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.3);border-radius:5px;color:var(--green2);cursor:pointer;">↻ Refresh sync</button><span id="fr-total-rounds" style="font-size:11px;color:var(--text3);"></span>
       </div>
       <button onclick="clearFallRoundData()" style="font-size:11px;padding:4px 10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.25);border-radius:5px;color:var(--red2);cursor:pointer;">Clear All Data</button>
     </div>
@@ -5216,7 +5216,7 @@ if (new URLSearchParams(location.search).get('vf')) {
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
       <div style="display:flex;gap:8px;align-items:center;">
         <select id="hr-year" onchange="renderHapiRounding()" style="background:var(--slate);border:1px solid var(--border);border-radius:4px;padding:5px 8px;color:var(--white);font-size:12px;outline:none;"></select>
-        <span id="hr-total-rounds" style="font-size:11px;color:var(--text3);"></span>
+        <button onclick="ccLoadSyncedRounds(true)" title="Reload rounds synced daily from Smartsheet" style="font-size:11px;padding:4px 10px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.3);border-radius:5px;color:var(--green2);cursor:pointer;">↻ Refresh sync</button><span id="hr-total-rounds" style="font-size:11px;color:var(--text3);"></span>
       </div>
       <button onclick="clearHapiRoundData()" style="font-size:11px;padding:4px 10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.25);border-radius:5px;color:var(--red2);cursor:pointer;">Clear All Data</button>
     </div>
@@ -24727,6 +24727,84 @@ function parseUSDate(str) {
 
 // Parses tab-delimited text pasted directly from Excel (header row required,
 // column order doesn't matter — matched by header text).
+// ── Smartsheet-synced rounds ────────────────────────────────────────────────────────────────
+// public.plato_rounds is filled daily by the plato-rounds-sync edge function (PLATO Fall / HAPI
+// Smartsheet reports, 3B/3C home-unit staff only, last 365 days). Kept in memory only (not in
+// app_state). Pasted rounds are still honored for dates BEFORE the first synced round, so nothing
+// is double counted.
+const ccSyncedRounds = { fall: [], hapi: [], min: { fall: null, hapi: null }, loadedAt: 0, lastRound: '', error: '', loading: false };
+
+function roundsFor(kind) {
+  const manual = (kind === 'fall' ? state.fallRoundData : state.hapiRoundData) || [];
+  const syn = ccSyncedRounds[kind];
+  if (!syn.length) return manual;
+  const min = ccSyncedRounds.min[kind];
+  const older = manual.filter(r => { const d = parseUSDate(r.date); return d && d < min; });
+  return syn.concat(older);
+}
+
+function roundInPeriod(d, yr) {
+  if (!yr) return true;
+  if (yr === 'L365') { const c = new Date(); c.setDate(c.getDate() - 365); c.setHours(0, 0, 0, 0); return d >= c; }
+  return d.getFullYear() === yr;
+}
+
+function roundsRestCfg() {
+  try { if (typeof getSBConfig === 'function') { const c = getSBConfig(); if (c && c.enabled && c.url && c.key) return { url: c.url, key: c.key }; } } catch (e) {}
+  try { if (typeof FSM_SB_URL !== 'undefined' && typeof FSM_SB_KEY !== 'undefined') return { url: FSM_SB_URL, key: FSM_SB_KEY }; } catch (e) {}
+  return null;
+}
+
+function roundsSyncNote() {
+  if (ccSyncedRounds.loading) return ' · loading Smartsheet sync…';
+  if (ccSyncedRounds.error) return ' · ⚠ Smartsheet sync unavailable (' + ccSyncedRounds.error + ')';
+  if (!ccSyncedRounds.loadedAt) return '';
+  const n = ccSyncedRounds.fall.length + ccSyncedRounds.hapi.length;
+  return ' · ' + n + ' synced from Smartsheet (3B/3C staff, daily; latest round ' + (ccSyncedRounds.lastRound || '—') + ')';
+}
+
+async function ccLoadSyncedRounds(force) {
+  if (ccSyncedRounds.loading) return;
+  if (!force && ccSyncedRounds.loadedAt && Date.now() - ccSyncedRounds.loadedAt < 10 * 60 * 1000) return;
+  const cfg = roundsRestCfg();
+  if (!cfg) { ccSyncedRounds.error = 'not connected'; return; }
+  ccSyncedRounds.loading = true; ccSyncedRounds.error = '';
+  if (typeof renderFallRounding === 'function') { try { renderFallRounding(); renderHapiRounding(); } catch (e) {} }
+  try {
+    const c = new Date(); c.setDate(c.getDate() - 365);
+    const since = c.getFullYear() + '-' + String(c.getMonth() + 1).padStart(2, '0') + '-' + String(c.getDate()).padStart(2, '0');
+    const all = [];
+    for (let off = 0; off < 20000; off += 1000) {
+      const res = await fetch(cfg.url + '/rest/v1/plato_rounds?select=kind,smartsheet_row_id,round_date,staff,staff2,ca,compliant,items,opportunities&round_date=gte.' + since +
+        '&order=round_date.desc,id.desc&limit=1000&offset=' + off, { headers: { apikey: cfg.key, Authorization: 'Bearer ' + cfg.key } });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const rows = await res.json();
+      all.push(...rows);
+      if (rows.length < 1000) break;
+    }
+    const out = { fall: [], hapi: [] }, min = { fall: null, hapi: null };
+    let last = '';
+    all.forEach(r => {
+      const m = String(r.round_date).match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return;
+      const d = new Date(+m[1], +m[2] - 1, +m[3], 12);
+      if (!out[r.kind]) return;
+      out[r.kind].push({ id: 'ss_' + r.kind + '_' + r.smartsheet_row_id, staff: r.staff || '', staff2: r.staff2 || '', ca: r.ca || '',
+        date: (+m[2]) + '/' + (+m[3]) + '/' + m[1], compliant: !!r.compliant, items: r.items || {}, notes: r.opportunities || '', synced: true });
+      if (!min[r.kind] || d < min[r.kind]) min[r.kind] = d;
+      if (r.round_date > last) last = r.round_date;
+    });
+    ccSyncedRounds.fall = out.fall; ccSyncedRounds.hapi = out.hapi; ccSyncedRounds.min = min;
+    ccSyncedRounds.lastRound = last; ccSyncedRounds.loadedAt = Date.now();
+  } catch (e) {
+    ccSyncedRounds.error = String(e && e.message || e).slice(0, 60);
+  } finally {
+    ccSyncedRounds.loading = false;
+    try { renderFallRounding(); renderHapiRounding(); } catch (e) {}
+  }
+}
+if (document.readyState === 'complete') setTimeout(() => ccLoadSyncedRounds(), 3500);
+else window.addEventListener('load', () => setTimeout(() => ccLoadSyncedRounds(), 3500));
+
 // Home-unit filter for PLATO rounding pastes. The Smartsheet export carries a home-unit column
 // for each person on a round (Nurse / Second Nurse / CA-PCT-EMA). If those columns are present,
 // a person only counts when their home unit says 3B or 3C. No such column -> that person is kept as-is.
@@ -24856,7 +24934,7 @@ function getUnmatchedRoundNames() {
   const ignored = new Set(state.staffNameIgnored || []);
   const dirNames = new Set(MASTER_STAFF.map(s => s.name));
   const counts = {};
-  [...(state.fallRoundData || []), ...(state.hapiRoundData || [])].forEach(r => {
+  [...roundsFor('fall'), ...roundsFor('hapi')].forEach(r => {
     [r.staff, r.staff2, r.ca].filter(Boolean).forEach(raw => {
       if (dirNames.has(raw) || map[raw] || ignored.has(raw)) return;
       counts[raw] = (counts[raw] || 0) + 1;
@@ -24985,11 +25063,11 @@ function parseHapiRoundPaste(text) {
 // rather than counted against compliance — mirrors how HAPI PLATO items work clinically
 // (e.g. heel offloading N/A for a patient who is up in a chair).
 function getHapiRoundStats(name, yr) {
-  const recs = (state.hapiRoundData || []).filter(r => {
+  const recs = roundsFor('hapi').filter(r => {
     if (!roundStaffNames(r).includes(name)) return false;
     if (!yr) return true;
     const d = parseUSDate(r.date);
-    return d ? d.getFullYear() === yr : true;
+    return d ? roundInPeriod(d, yr) : true;
   });
   const total = recs.length;
   const compliantCount = recs.filter(r => r.compliant).length;
@@ -25004,8 +25082,8 @@ function getHapiRoundStats(name, yr) {
 function getHapiRoundLeaderboard(yr) {
   const counts = {}; HAPI_ROUND_ITEMS.forEach(it => counts[it.key] = 0);
   let total = 0;
-  (state.hapiRoundData || []).forEach(r => {
-    if (yr) { const d = parseUSDate(r.date); if (d && d.getFullYear() !== yr) return; }
+  roundsFor('hapi').forEach(r => {
+    if (yr) { const d = parseUSDate(r.date); if (d && !roundInPeriod(d, yr)) return; }
     total++;
     HAPI_ROUND_ITEMS.forEach(it => { if ((r.items[it.key] || '').toLowerCase() === 'no') counts[it.key]++; });
   });
@@ -25014,11 +25092,12 @@ function getHapiRoundLeaderboard(yr) {
 }
 
 function initHapiRounding() {
+  ccLoadSyncedRounds();
   const yrSel = document.getElementById('hr-year');
   if (yrSel && !yrSel.options.length) {
     const cur = new Date().getFullYear();
-    let html = '<option value="ALL">All Years</option>';
-    for (let y = cur; y >= cur - 3; y--) html += `<option value="${y}"${y===cur?' selected':''}>${y}</option>`;
+    let html = '<option value="L365" selected>Last 365 days</option><option value="ALL">All Years</option>';
+    for (let y = cur; y >= cur - 3; y--) html += `<option value="${y}">${y}</option>`;
     yrSel.innerHTML = html;
   }
   renderHapiRounding();
@@ -25049,13 +25128,13 @@ function clearHapiRoundData() {
 
 function renderHapiRounding() {
   const yrVal = document.getElementById('hr-year')?.value || String(new Date().getFullYear());
-  const yr = yrVal === 'ALL' ? null : parseInt(yrVal);
+  const yr = yrVal === 'ALL' ? null : (yrVal === 'L365' ? 'L365' : parseInt(yrVal));
 
   renderUnmatchedNamesPanel('hr-unmatched-names');
 
   const totalEl = document.getElementById('hr-total-rounds');
-  const allRounds = (state.hapiRoundData || []).length;
-  if (totalEl) totalEl.textContent = allRounds + ' round' + (allRounds===1?'':'s') + ' on file (all years)';
+  const allRounds = roundsFor('hapi').length;
+  if (totalEl) totalEl.textContent = allRounds + ' round' + (allRounds===1?'':'s') + ' on file (all periods)' + roundsSyncNote();
 
   const lb = getHapiRoundLeaderboard(yr);
   const lbEl = document.getElementById('hr-leaderboard');
@@ -25082,7 +25161,7 @@ function renderHapiRounding() {
 
   const staffEl = document.getElementById('hr-staff-list');
   if (staffEl) {
-    const names = [...new Set((state.hapiRoundData || []).flatMap(roundStaffNames))]
+    const names = [...new Set(roundsFor('hapi').flatMap(roundStaffNames))]
       .filter(name => MASTER_STAFF.some(s => s.name === name))
       .sort();
     if (!names.length) {
@@ -25115,11 +25194,11 @@ function renderHapiRounding() {
 }
 
 function getFallRoundStats(name, yr) {
-  const recs = (state.fallRoundData || []).filter(r => {
+  const recs = roundsFor('fall').filter(r => {
     if (!roundStaffNames(r).includes(name)) return false;
     if (!yr) return true;
     const d = parseUSDate(r.date);
-    return d ? d.getFullYear() === yr : true; // keep unparsable dates rather than silently dropping them
+    return d ? roundInPeriod(d, yr) : true; // keep unparsable dates rather than silently dropping them
   });
   const total = recs.length;
   const compliantCount = recs.filter(r => r.compliant).length;
@@ -25134,8 +25213,8 @@ function getFallRoundStats(name, yr) {
 function getFallRoundLeaderboard(yr) {
   const counts = {}; FALL_ROUND_ITEMS.forEach(it => counts[it.key] = 0);
   let total = 0;
-  (state.fallRoundData || []).forEach(r => {
-    if (yr) { const d = parseUSDate(r.date); if (d && d.getFullYear() !== yr) return; }
+  roundsFor('fall').forEach(r => {
+    if (yr) { const d = parseUSDate(r.date); if (d && !roundInPeriod(d, yr)) return; }
     total++;
     FALL_ROUND_ITEMS.forEach(it => { if ((r.items[it.key] || '').toLowerCase() === 'no') counts[it.key]++; });
   });
@@ -25144,11 +25223,12 @@ function getFallRoundLeaderboard(yr) {
 }
 
 function initFallRounding() {
+  ccLoadSyncedRounds();
   const yrSel = document.getElementById('fr-year');
   if (yrSel && !yrSel.options.length) {
     const cur = new Date().getFullYear();
-    let html = '<option value="ALL">All Years</option>';
-    for (let y = cur; y >= cur - 3; y--) html += `<option value="${y}"${y===cur?' selected':''}>${y}</option>`;
+    let html = '<option value="L365" selected>Last 365 days</option><option value="ALL">All Years</option>';
+    for (let y = cur; y >= cur - 3; y--) html += `<option value="${y}">${y}</option>`;
     yrSel.innerHTML = html;
   }
   renderFallRounding();
@@ -25179,13 +25259,13 @@ function clearFallRoundData() {
 
 function renderFallRounding() {
   const yrVal = document.getElementById('fr-year')?.value || String(new Date().getFullYear());
-  const yr = yrVal === 'ALL' ? null : parseInt(yrVal);
+  const yr = yrVal === 'ALL' ? null : (yrVal === 'L365' ? 'L365' : parseInt(yrVal));
 
   renderUnmatchedNamesPanel('fr-unmatched-names');
 
   const totalEl = document.getElementById('fr-total-rounds');
-  const allRounds = (state.fallRoundData || []).length;
-  if (totalEl) totalEl.textContent = allRounds + ' round' + (allRounds===1?'':'s') + ' on file (all years)';
+  const allRounds = roundsFor('fall').length;
+  if (totalEl) totalEl.textContent = allRounds + ' round' + (allRounds===1?'':'s') + ' on file (all periods)' + roundsSyncNote();
 
   // Leaderboard — most missed interventions across all staff
   const lb = getFallRoundLeaderboard(yr);
@@ -25214,7 +25294,7 @@ function renderFallRounding() {
   // Per-staff compliance list — directory staff only (excludes typos/name mismatches from the raw export)
   const staffEl = document.getElementById('fr-staff-list');
   if (staffEl) {
-    const names = [...new Set((state.fallRoundData || []).flatMap(roundStaffNames))]
+    const names = [...new Set(roundsFor('fall').flatMap(roundStaffNames))]
       .filter(name => MASTER_STAFF.some(s => s.name === name))
       .sort();
     if (!names.length) {
@@ -25789,7 +25869,7 @@ function initMonthlyFollowUp() {
 }
 
 function getFallRoundStatsForMonth(name, monthKey) {
-  const recs = (state.fallRoundData || []).filter(r => {
+  const recs = roundsFor('fall').filter(r => {
     if (!roundStaffNames(r).includes(name)) return false;
     const d = parseUSDate(r.date);
     if (!d) return false;
@@ -30573,8 +30653,8 @@ function dailyEduPlatoStats(dataArr, items) {
   return { pct: Math.round(compliant / recs.length * 100), topMissed: (top && top.count > 0) ? top.label : null, total: recs.length };
 }
 
-function dailyEduPlatoFall() { return dailyEduPlatoStats(state.fallRoundData, FALL_ROUND_ITEMS); }
-function dailyEduPlatoHapi() { return dailyEduPlatoStats(state.hapiRoundData, HAPI_ROUND_ITEMS); }
+function dailyEduPlatoFall() { return dailyEduPlatoStats(roundsFor('fall'), FALL_ROUND_ITEMS); }
+function dailyEduPlatoHapi() { return dailyEduPlatoStats(roundsFor('hapi'), HAPI_ROUND_ITEMS); }
 
 function dailyEduPressGaneyOverall() {
   const months = Object.keys(state.pressGaney || {}).sort();

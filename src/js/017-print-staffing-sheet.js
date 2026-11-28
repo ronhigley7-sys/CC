@@ -942,8 +942,8 @@ function dailyEduPlatoStats(dataArr, items) {
   return { pct: Math.round(compliant / recs.length * 100), topMissed: (top && top.count > 0) ? top.label : null, total: recs.length };
 }
 
-function dailyEduPlatoFall() { return dailyEduPlatoStats(state.fallRoundData, FALL_ROUND_ITEMS); }
-function dailyEduPlatoHapi() { return dailyEduPlatoStats(state.hapiRoundData, HAPI_ROUND_ITEMS); }
+function dailyEduPlatoFall() { return dailyEduPlatoStats(roundsFor('fall'), FALL_ROUND_ITEMS); }
+function dailyEduPlatoHapi() { return dailyEduPlatoStats(roundsFor('hapi'), HAPI_ROUND_ITEMS); }
 
 function dailyEduPressGaneyOverall() {
   const months = Object.keys(state.pressGaney || {}).sort();

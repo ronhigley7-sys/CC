@@ -3044,7 +3044,7 @@
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
       <div style="display:flex;gap:8px;align-items:center;">
         <select id="fr-year" onchange="renderFallRounding()" style="background:var(--slate);border:1px solid var(--border);border-radius:4px;padding:5px 8px;color:var(--white);font-size:12px;outline:none;"></select>
-        <span id="fr-total-rounds" style="font-size:11px;color:var(--text3);"></span>
+        <button onclick="ccLoadSyncedRounds(true)" title="Reload rounds synced daily from Smartsheet" style="font-size:11px;padding:4px 10px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.3);border-radius:5px;color:var(--green2);cursor:pointer;">↻ Refresh sync</button><span id="fr-total-rounds" style="font-size:11px;color:var(--text3);"></span>
       </div>
       <button onclick="clearFallRoundData()" style="font-size:11px;padding:4px 10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.25);border-radius:5px;color:var(--red2);cursor:pointer;">Clear All Data</button>
     </div>
@@ -3080,7 +3080,7 @@
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
       <div style="display:flex;gap:8px;align-items:center;">
         <select id="hr-year" onchange="renderHapiRounding()" style="background:var(--slate);border:1px solid var(--border);border-radius:4px;padding:5px 8px;color:var(--white);font-size:12px;outline:none;"></select>
-        <span id="hr-total-rounds" style="font-size:11px;color:var(--text3);"></span>
+        <button onclick="ccLoadSyncedRounds(true)" title="Reload rounds synced daily from Smartsheet" style="font-size:11px;padding:4px 10px;background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.3);border-radius:5px;color:var(--green2);cursor:pointer;">↻ Refresh sync</button><span id="hr-total-rounds" style="font-size:11px;color:var(--text3);"></span>
       </div>
       <button onclick="clearHapiRoundData()" style="font-size:11px;padding:4px 10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.25);border-radius:5px;color:var(--red2);cursor:pointer;">Clear All Data</button>
     </div>

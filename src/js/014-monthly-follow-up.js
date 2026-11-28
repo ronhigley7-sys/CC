@@ -27,7 +27,7 @@ function initMonthlyFollowUp() {
 }
 
 function getFallRoundStatsForMonth(name, monthKey) {
-  const recs = (state.fallRoundData || []).filter(r => {
+  const recs = roundsFor('fall').filter(r => {
     if (!roundStaffNames(r).includes(name)) return false;
     const d = parseUSDate(r.date);
     if (!d) return false;
