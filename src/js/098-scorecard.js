@@ -207,18 +207,24 @@
     var itemTally = {}; rMiss.forEach(function (x) { x.missed.forEach(function (i) { itemTally[i] = (itemTally[i] || 0) + 1; }); });
     var topItems = Object.keys(itemTally).sort(function (a, b) { return itemTally[b] - itemTally[a]; }).slice(0, 4).map(function (i) { return esc(i) + ' ×' + itemTally[i]; });
     var obsGood = sc().obs.filter(function (o) { return o.name === name && o.pass && o.date >= from; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; }).slice(0, 8);
-    var att = ((state.absenceLog || {})[name] || []).filter(function (e) { return e.date >= from; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    var yr0 = new Date().getFullYear() + '-01-01';
+    var attAll = ((state.absenceLog || {})[name] || []).filter(function (e) { return e.date >= yr0; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    var attNew = attAll.filter(function (e) { return e.date >= from; });
     var missHtml =
       (rMiss.length ? '<li><b>Fall / HAPI rounds missed (' + rMiss.length + ' of ' + rl.length + '):</b><ul>' + rMiss.slice(0, 10).map(function (x) {
         return '<li>' + esc(fmt(x.date)) + ' — ' + kn(x.kind) + ' round' + (x.missed.length ? ': ' + x.missed.map(esc).join(', ') : ' not compliant') + '</li>'; }).join('') +
         (rMiss.length > 10 ? '<li>+ ' + (rMiss.length - 10) + ' more</li>' : '') + '</ul>' + (topItems.length ? '<div>Most-missed items: ' + topItems.join(' · ') + '</div>' : '') + '</li>' : '') +
       misses.map(function (o) { return '<li>' + esc(o.date) + ' — ' + esc(cat(o.cat).label) + (o.mins != null ? ' (' + o.mins + ' min)' : '') + (o.note ? ' — ' + esc(o.note) : '') + '</li>'; }).join('') +
-      att.map(function (e) { return '<li>' + esc(e.date) + ' — ' + esc(e.type === 'tardy' ? 'Tardy' : e.type === 'ncns' ? 'No call / no show' : 'Call-out') + (e.hours ? ' (' + e.hours + ' h)' : '') + (e.reason ? ' — ' + esc(e.reason) : '') + '</li>'; }).join('');
+      (attAll.length ? '<li><b>Attendance this year (' + attAll.length + ' event' + (attAll.length === 1 ? '' : 's') + (attNew.length ? ', ' + attNew.length + ' in the last ' + days + ' days' : '') + '):</b><ul>' + attAll.slice(0, 12).map(function (e) {
+        var lbl = e.type === 'tardy' ? 'Tardy' : e.type === 'ncns' ? 'No call / no show' : e.type === 'call' ? 'Call-out' : esc(e.type || 'Absence');
+        var note = String(e.note || '').replace(/^UKG( Action)?:\s*/i, '');
+        return '<li>' + esc(e.date) + ' — ' + lbl + (e.hours ? ' (' + e.hours + ' h)' : '') + (note && !/^(tardy|absence)$/i.test(note) ? ' — ' + esc(note) : '') + (e.writeUp ? ' — write-up' : '') + '</li>'; }).join('') +
+        (attAll.length > 12 ? '<li>+ ' + (attAll.length - 12) + ' more</li>' : '') + '</ul></li>' : '');
     var goodHtml =
       (rGood.length ? '<li><b>Compliant Fall / HAPI rounds: ' + rGood.length + ' of ' + rl.length + '</b>' + (best >= 3 ? ' — best streak ' + best + ' in a row' : '') +
         ' (latest ' + rGood.slice(0, 5).map(function (x) { return esc(fmt(x.date)) + ' ' + kn(x.kind); }).join(', ') + ')</li>' : '') +
       obsGood.map(function (o) { return '<li>' + esc(o.date) + ' — ' + esc(cat(o.cat).label) + (o.mins != null ? ' (' + o.mins + ' min)' : '') + (o.note ? ' — ' + esc(o.note) : '') + '</li>'; }).join('') +
-      (!att.length ? '<li>No tardies or call-outs in this period</li>' : '');
+      (!attNew.length ? '<li>No new tardies or call-outs in the last ' + days + ' days</li>' : '');
     var rows = CATS.filter(function (c) { return c.roles.indexOf(s.job) >= 0; }).map(function (c) {
       var x = m.cats[c.key];
       return '<tr><td>' + esc(c.label) + '</td><td>' + (x.n ? x.pass + ' / ' + x.n : '—') + '</td><td>' + (x.pct == null ? '—' : x.pct + '%') + '</td><td>' + (c.key === 'bell' ? '≤ ' + t.bellMins + ' min' : t.pct + '%') + '</td></tr>';
