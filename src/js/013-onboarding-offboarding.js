@@ -468,6 +468,7 @@ async function ccLoadSyncedRounds(force) {
   } finally {
     ccSyncedRounds.loading = false;
     try { renderFallRounding(); renderHapiRounding(); } catch (e) {}
+    try { const sp = document.getElementById('panel-scorecard'); if (sp && sp.classList.contains('active') && window.ccScorecard) ccScorecard.render(); } catch (e) {}
   }
 }
 if (document.readyState === 'complete') setTimeout(() => ccLoadSyncedRounds(), 3500);

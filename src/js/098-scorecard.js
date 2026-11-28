@@ -83,6 +83,28 @@
     });
     return n;
   }
+  /* Fall + HAPI round compliance (Smartsheet sync + pasted), per person, since `from` (ISO date) */
+  var rcMemo = { from: null, stamp: '', map: null };
+  function roundTally(from) {
+    if (typeof roundsFor !== 'function' || typeof roundStaffNames !== 'function') return {};
+    var all = [].concat(roundsFor('fall') || [], roundsFor('hapi') || []);
+    var stamp = all.length + '|' + (typeof MASTER_STAFF !== 'undefined' ? MASTER_STAFF.length : 0) + '|' + Object.keys(state.staffNameMap || {}).length;
+    if (rcMemo.map && rcMemo.from === from && rcMemo.stamp === stamp) return rcMemo.map;
+    var map = {};
+    all.forEach(function (r) {
+      var m = String(r.date || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      var iso = m ? m[3] + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2) : String(r.date || '').slice(0, 10);
+      if (!iso || iso < from) return;
+      var seen = {};
+      roundStaffNames(r).forEach(function (n) {
+        if (seen[n]) return; seen[n] = 1;
+        var o = map[n] || (map[n] = { n: 0, pass: 0 });
+        o.n++; if (r.compliant) o.pass++;
+      });
+    });
+    rcMemo = { from: from, stamp: stamp, map: map };
+    return map;
+  }
   function metrics(name, days) {
     var from = cutoff(days), t = T(), out = { cats: {} };
     var mine = sc().obs.filter(function (o) { return o.name === name && o.date >= from; });
@@ -91,6 +113,12 @@
       var pass = rows.filter(function (o) { return o.pass; }).length;
       out.cats[c.key] = { n: rows.length, pass: pass, pct: rows.length ? Math.round(pass / rows.length * 100) : null };
     });
+    var rt = roundTally(from)[name];
+    out.rounds = rt || { n: 0, pass: 0 };
+    if (rt) {   // fold synced Fall/HAPI rounds into the PLATO round column
+      var pc = out.cats.plato;
+      pc.n += rt.n; pc.pass += rt.pass; pc.pct = Math.round(pc.pass / pc.n * 100);
+    }
     out.platoFails = platoFails(name, from);
     // morning audits (existing tracker): misses by this person
     var ma = (state.morningAudits || []).filter(function (r) { return r.who === name && r.date >= from; });
@@ -122,7 +150,7 @@
     var tl = (typeof TARDY_WRITEUP_COUNT !== 'undefined' ? TARDY_WRITEUP_COUNT : 3), bl = (typeof ANNUAL_BANK_HOURS !== 'undefined' ? ANNUAL_BANK_HOURS : 56);
     if (out.tardyYtd >= tl || out.bankYtd > bl) { red++; why.push('Attendance'); }
     else if (out.tardyYtd >= tl - 1 || out.bankYtd > bl * 0.75) yel++;
-    var hasData = mine.length || out.platoFails || out.audits || out.tardyYtd || out.bankYtd;
+    var hasData = mine.length || out.rounds.n || out.platoFails || out.audits || out.tardyYtd || out.bankYtd;
     out.red = red; out.yel = yel; out.why = why;
     out.status = !hasData ? 'nodata' : (red >= 2 ? 'coach' : (red === 1 || yel >= 2) ? 'watch' : 'ok');
     return out;
@@ -176,6 +204,7 @@
       '<button onclick="print()">Print</button><h1>1:1 Performance Conversation — ' + esc(disp(name)) + '</h1>' +
       '<div>' + esc(s.job || '') + (isAgency(name) ? ' · Agency' : '') + ' · Last ' + days + ' days · ' + new Date().toLocaleDateString() + '</div>' +
       '<h2>Measures</h2><table><tr><th>Measure</th><th>Met / Observed</th><th>Rate</th><th>Target</th></tr>' + rows +
+      '<tr><td>Fall / HAPI rounds (synced from Smartsheet)</td><td colspan="3">' + (m.rounds && m.rounds.n ? m.rounds.pass + ' compliant of ' + m.rounds.n + ' (' + Math.round(m.rounds.pass / m.rounds.n * 100) + '%) — included in PLATO round above' : 'none in range') + '</td></tr>' +
       '<tr><td>PLATO fails (weekly tracker)</td><td colspan="3">' + m.platoFails + '</td></tr>' +
       '<tr><td>Morning-audit misses</td><td colspan="3">' + m.audits + ' (' + m.auditsOpen + ' still open)</td></tr>' +
       '<tr><td>Tardies / bank hours (YTD)</td><td colspan="3">' + m.tardyYtd + ' tardies · ' + m.bankYtd + ' h bank used</td></tr>' +
@@ -204,6 +233,7 @@
   };
 
   function render() {
+    if (typeof ccLoadSyncedRounds === 'function') ccLoadSyncedRounds();
     var host = document.getElementById('scorecard-root');
     if (!host) return;
     var days = parseInt(ui.range, 10) || 28, t = T(), staff = staffList();
