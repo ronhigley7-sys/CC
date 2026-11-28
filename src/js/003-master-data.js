@@ -297,6 +297,7 @@ function switchTab(el) {
     renderFloatStats();
     renderFloatYtdCards();
   }
+  if (el.dataset.panel === 'scorecard')  { if (window.ccScorecard) ccScorecard.render(); }
   if (el.dataset.panel === 'stroke')     renderStrokeTab();
   if (el.dataset.panel === 'yearreview') { initStrokeYears(); renderYearReview(); }
   if (el.dataset.panel === 'variance')   initVarianceTab();

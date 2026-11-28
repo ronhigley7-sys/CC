@@ -127,6 +127,7 @@
     <div class="nav-dropdown">
       <div class="nav-sep-label">Metrics</div>
       <div class="nav-dropdown-item" data-panel="quality"   onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">📊</span>Quality</div>
+      <div class="nav-dropdown-item" data-panel="scorecard" onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">🎯</span>Accountability Scorecard</div>
       <div class="nav-dropdown-item" data-panel="stroke"    onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">🧠</span>Stroke KPI</div>
       <div class="nav-dropdown-item" data-panel="platoweekly" onclick="switchTabFromDD(this,'ng-quality');setTimeout(initPlatoWeekly,60)"><span class="di-icon">📋</span>PLATO Weekly</div>
       <div class="nav-dropdown-item" data-panel="variance"  onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">⚠️</span>Variance</div>
@@ -4109,6 +4110,11 @@
   </div>
 </div>
 
+<!-- ══════════════ ACCOUNTABILITY SCORECARD TAB ══════════════ -->
+<div class="tab-panel" id="panel-scorecard" style="display:none;">
+  <div id="scorecard-root"></div>
+</div>
+
 <!-- ══════════════ QUALITY METRICS TAB ══════════════ -->
 <div class="tab-panel" id="panel-quality" style="display:none;">
   <div class="section-header">
@@ -6041,6 +6047,9 @@ window.fsm_showToast          = fsm_showToast;
 </script>
 <script>
 @@include js/097-agency-contracts-at-risk.js@@
+</script>
+<script>
+@@include js/098-scorecard.js@@
 </script>
 </body>
 </html>
