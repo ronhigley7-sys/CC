@@ -24727,13 +24727,38 @@ function parseUSDate(str) {
 
 // Parses tab-delimited text pasted directly from Excel (header row required,
 // column order doesn't matter — matched by header text).
+// Home-unit filter for PLATO rounding pastes. The Smartsheet export carries a home-unit column
+// for each person on a round (Nurse / Second Nurse / CA-PCT-EMA). If those columns are present,
+// a person only counts when their home unit says 3B or 3C. No such column -> that person is kept as-is.
+function roundHomeUnitCols(header) {
+  const find = (fn) => header.findIndex(fn);
+  return {
+    staff:  find(h => h.includes('home unit') && h.includes('nurse') && !h.includes('second')),
+    staff2: find(h => h.includes('home unit') && h.includes('second')),
+    ca:     find(h => h.includes('home unit') && (h.includes('ca /') || h.includes('ca/') || h.includes('pct') || h.includes('ema')))
+  };
+}
+function roundUnitIs3B(v) { return /(^|[^a-z0-9])3\s*[bc](?![a-z])/i.test(String(v || '')); }   // 3B, 3C, 3B/C
+// Blanks out names whose home unit isn't 3B/3C; returns true if anyone on the round is still 3B/3C.
+function applyHomeUnit3B(rec, cells, hu) {
+  let keep = false;
+  ['staff', 'staff2', 'ca'].forEach(k => {
+    if (!rec[k]) return;
+    if (hu[k] >= 0 && !roundUnitIs3B(cells[hu[k]])) { rec[k] = ''; return; }
+    keep = true;
+  });
+  return keep;
+}
+
 function parseFallRoundPaste(text) {
   const lines = text.split(/\r?\n/).filter(l => l.trim().length);
   if (!lines.length) return [];
   const header = lines[0].split('\t').map(h => h.trim().toLowerCase());
+  const hu = roundHomeUnitCols(header);
+  let skipped = 0;
   const findCol = (...patterns) => header.findIndex(h => patterns.some(p => h.includes(p)));
   const idx = {
-    staff:        findCol('staff'),
+    staff:        header.findIndex((h, i) => i !== findCol('second nurse assigned', 'second nurse') && (h.includes('staff') || h.includes('nurse assigned'))),
     staff2:       findCol('second nurse assigned', 'second nurse'),
     ca:           findCol('ca / pct', 'ca/pct', 'ca / pct / ema', 'pct / ema assigned', 'ca pct ema'),
     compliance:   findCol('fall complian', 'complian'),
@@ -24764,7 +24789,7 @@ function parseFallRoundPaste(text) {
     const compliant = complianceRaw.startsWith('compliant');
     const items = {};
     FALL_ROUND_ITEMS.forEach(it => { items[it.key] = idx[it.key] >= 0 ? (cells[idx[it.key]] || '').trim() : ''; });
-    rows.push({
+    const rec = {
       id: 'fr_' + Date.now() + '_' + i + '_' + Math.random().toString(36).slice(2, 6),
       staff,
       staff2: idx.staff2 >= 0 ? (cells[idx.staff2] || '').trim() : '',
@@ -24773,8 +24798,11 @@ function parseFallRoundPaste(text) {
       compliant,
       items,
       notes: notesIdx >= 0 ? (cells[notesIdx] || '').trim() : '',
-    });
+    };
+    if (!applyHomeUnit3B(rec, cells, hu)) { skipped++; continue; }
+    rows.push(rec);
   }
+  rows.skipped = skipped;
   return rows;
 }
 
@@ -24899,6 +24927,8 @@ function parseHapiRoundPaste(text) {
   const lines = text.split(/\r?\n/).filter(l => l.trim().length);
   if (!lines.length) return [];
   const header = lines[0].split('\t').map(h => h.trim().toLowerCase());
+  const hu = roundHomeUnitCols(header);
+  let skipped = 0;
   const findCol = (...patterns) => header.findIndex(h => patterns.some(p => h.includes(p)));
   const findColExcl = (excludeIdx, ...patterns) => header.findIndex((h, i) => i !== excludeIdx && patterns.some(p => h.includes(p)));
   const heelOffloadDevIdx = findCol('heel offloading device');
@@ -24934,7 +24964,7 @@ function parseHapiRoundPaste(text) {
     const compliant = complianceRaw.startsWith('compliant');
     const items = {};
     HAPI_ROUND_ITEMS.forEach(it => { items[it.key] = idx[it.key] >= 0 ? (cells[idx[it.key]] || '').trim() : ''; });
-    rows.push({
+    const rec = {
       id: 'hr_' + Date.now() + '_' + i + '_' + Math.random().toString(36).slice(2, 6),
       staff,
       staff2: idx.staff2 >= 0 ? (cells[idx.staff2] || '').trim() : '',
@@ -24943,8 +24973,11 @@ function parseHapiRoundPaste(text) {
       compliant,
       items,
       notes: notesIdx >= 0 ? (cells[notesIdx] || '').trim() : '',
-    });
+    };
+    if (!applyHomeUnit3B(rec, cells, hu)) { skipped++; continue; }
+    rows.push(rec);
   }
+  rows.skipped = skipped;
   return rows;
 }
 
@@ -24997,12 +25030,12 @@ function importHapiRoundPaste() {
   const text = ta?.value || '';
   if (!text.trim()) { if (statusEl) statusEl.textContent = 'Paste some rows first.'; return; }
   const rows = parseHapiRoundPaste(text);
-  if (!rows.length) { if (statusEl) { statusEl.textContent = '⚠ No valid rows found — check that a "Staff" column is present.'; statusEl.style.color = 'var(--red2)'; } return; }
+  if (!rows.length) { if (statusEl) { statusEl.textContent = rows.skipped ? `⚠ All ${rows.skipped} rows were skipped — no staff listed with a 3B/3C home unit.` : '⚠ No valid rows found — check that a "Staff" column is present.'; statusEl.style.color = 'var(--red2)'; } return; }
   if (!state.hapiRoundData) state.hapiRoundData = [];
   state.hapiRoundData.push(...rows);
   persistSave();
   if (ta) ta.value = '';
-  if (statusEl) { statusEl.textContent = `✓ Imported ${rows.length} round${rows.length===1?'':'s'}.`; statusEl.style.color = 'var(--green2)'; }
+  if (statusEl) { statusEl.textContent = `✓ Imported ${rows.length} round${rows.length===1?'':'s'}.` + (rows.skipped ? ` Skipped ${rows.skipped} with no 3B/3C-home-unit staff.` : ''); statusEl.style.color = 'var(--green2)'; }
   renderHapiRounding();
   showSaveBanner('💾 Imported ' + rows.length + ' HAPI rounding record' + (rows.length===1?'':'s'));
 }
@@ -25127,12 +25160,12 @@ function importFallRoundPaste() {
   const text = ta?.value || '';
   if (!text.trim()) { if (statusEl) statusEl.textContent = 'Paste some rows first.'; return; }
   const rows = parseFallRoundPaste(text);
-  if (!rows.length) { if (statusEl) { statusEl.textContent = '⚠ No valid rows found — check that a "Staff" column is present.'; statusEl.style.color = 'var(--red2)'; } return; }
+  if (!rows.length) { if (statusEl) { statusEl.textContent = rows.skipped ? `⚠ All ${rows.skipped} rows were skipped — no staff listed with a 3B/3C home unit.` : '⚠ No valid rows found — check that a "Staff" column is present.'; statusEl.style.color = 'var(--red2)'; } return; }
   if (!state.fallRoundData) state.fallRoundData = [];
   state.fallRoundData.push(...rows);
   persistSave();
   if (ta) ta.value = '';
-  if (statusEl) { statusEl.textContent = `✓ Imported ${rows.length} round${rows.length===1?'':'s'}.`; statusEl.style.color = 'var(--green2)'; }
+  if (statusEl) { statusEl.textContent = `✓ Imported ${rows.length} round${rows.length===1?'':'s'}.` + (rows.skipped ? ` Skipped ${rows.skipped} with no 3B/3C-home-unit staff.` : ''); statusEl.style.color = 'var(--green2)'; }
   renderFallRounding();
   showSaveBanner('💾 Imported ' + rows.length + ' fall rounding record' + (rows.length===1?'':'s'));
 }
