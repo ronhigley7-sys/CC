@@ -2308,7 +2308,7 @@ function spPullAndMerge() { sbPoll(); }
 function buildSavePayload() {
   return {
     phones: state.phones, emails: state.emails, birthdays: state.birthdays,
-    anniversaries: state.anniversaries, hireDates: state.hireDates, notes: state.notes,
+    anniversaries: state.anniversaries, hireDates: state.hireDates, floorDates: state.floorDates, notes: state.notes,
     chargeNurses: state.chargeNurses, charge3C: state.charge3C, staff3C: state.staff3C, codeResponseTeam: state.codeResponseTeam,
     trackingData: state.trackingData, vacancyBudgets: state.vacancyBudgets,
     empShifts: state.empShifts, empFTE: state.empFTE, empNotes: state.empNotes,
@@ -2394,7 +2394,7 @@ async function persistSave() {
                 // Person-keyed dictionaries: merge entry-by-entry so a
                 // number/date added on another device isn't discarded —
                 // local (this tab's in-flight edit) wins per-key on top.
-                ['phones','emails','birthdays','anniversaries','hireDates','notes'].forEach(k => {
+                ['phones','emails','birthdays','anniversaries','hireDates','floorDates','notes'].forEach(k => {
                   if (remote[k] && typeof remote[k] === 'object') {
                     state[k] = Object.assign({}, remote[k], state[k] || {});
                   }
@@ -2410,7 +2410,7 @@ async function persistSave() {
                 }
                 data.phones = state.phones; data.emails = state.emails;
                 data.birthdays = state.birthdays; data.anniversaries = state.anniversaries;
-                data.hireDates = state.hireDates; data.notes = state.notes;
+                data.hireDates = state.hireDates; data.floorDates = state.floorDates; data.notes = state.notes;
                 data.removedStaff = state.removedStaff; data.customStaff = state.customStaff;
                 Object.keys(remote).forEach(k => { if (data[k] === undefined) data[k] = state[k]; });
                 showSaveBanner(`☁️ Merged another device\u2019s changes before saving (build ${CC_BUILD})`);
@@ -2522,6 +2522,7 @@ function applyLoadedData(data) {
     if (has('birthdays'))     state.birthdays     = data.birthdays     || {};
     if (has('anniversaries')) state.anniversaries = data.anniversaries || {};
     if (has('hireDates'))    state.hireDates    = data.hireDates    || {};
+    if (has('floorDates'))   state.floorDates   = data.floorDates   || {};
     if (has('notes'))         state.notes         = data.notes         || {};
     if (has('chargeNurses'))  state.chargeNurses  = data.chargeNurses  || {};
     if (has('charge3C'))      state.charge3C      = data.charge3C      || {};
@@ -2640,6 +2641,7 @@ function exportBackup() {
     emails:           state.emails,
     birthdays:        state.birthdays,
     anniversaries:    state.anniversaries,
+    floorDates:       state.floorDates,
     notes:            state.notes,
     chargeNurses:     state.chargeNurses,
     charge3C:         state.charge3C,
@@ -2708,6 +2710,7 @@ function importBackup(e) {
       if (has2('emails'))           state.emails           = data.emails           || {};
       if (has2('birthdays'))        state.birthdays        = data.birthdays        || {};
       if (has2('anniversaries'))    state.anniversaries    = data.anniversaries    || {};
+      if (has2('floorDates'))       state.floorDates       = data.floorDates       || {};
       if (has2('notes'))            state.notes            = data.notes            || {};
       if (has2('chargeNurses'))     state.chargeNurses     = data.chargeNurses     || {};
       if (has2('charge3C'))         state.charge3C         = data.charge3C         || {};

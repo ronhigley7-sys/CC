@@ -719,6 +719,12 @@ function expandAllEdu() {
 function saveBday(name, val) { state.birthdays[name] = val; persistSave(); }
 function saveAnniv(name, val) { state.anniversaries[name] = val; persistSave(); }
 function saveHireDate(name, val) { if (!state.hireDates) state.hireDates = {}; state.hireDates[name] = val; persistSave(); }
+function saveFloorDate(name, val) {
+  if (!state.floorDates) state.floorDates = {};
+  if ((state.floorDates[name] || '') === (val || '')) return;
+  state.floorDates[name] = val; persistSave();
+  if (typeof rebuildMasterStaff === 'function') rebuildMasterStaff(); // re-pushes float_roster so the Float & Sitter board sees the new date
+}
 
 // ── Staff Profile (New Team Member Profile) ────────────────────
 // ════════════════════════════════════════════════════════════════
@@ -794,6 +800,7 @@ async function openEmployeeHub(name) {
   const birthday  = state.birthdays?.[name] || '';
   const anniv     = state.anniversaries?.[name] || '';
   const hireDate  = state.hireDates?.[name] || '';
+  const floorDate = state.floorDates?.[name] || '';
   const fte       = state.empFTE?.[name] || '';
   const shiftPref = state.empShifts?.[name] || '';
   const weekend   = state.empWeekend?.[name] || '';
@@ -809,6 +816,7 @@ async function openEmployeeHub(name) {
     ehRow('Phone', phone) +
     ehRow('Email', email) +
     ehRow('Hire Date', hireDate) +
+    ehRow('Unit/Floor Date', floorDate) +
     ehRow('Birthday', birthday) +
     ehRow('Anniversary', anniv) +
     ehRow('FTE', fte) +
