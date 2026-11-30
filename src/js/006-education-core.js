@@ -1985,7 +1985,7 @@ function renderDirectory() {
   if (smsPanel) smsPanel.style.display = (shiftTab === 'OFF_ALL') ? 'block' : 'none';
 
   tbody.innerHTML = staff.length === 0
-    ? `<tr><td colspan="15" style="text-align:center;color:var(--text3);padding:20px;font-style:italic;">No staff match this filter.</td></tr>`
+    ? `<tr><td colspan="16" style="text-align:center;color:var(--text3);padding:20px;font-style:italic;">No staff match this filter.</td></tr>`
     : staff.map(s => {
         const isWorking = working.has(s.name);
         const cls       = isWorking ? 'working-today' : 'off-today';
@@ -1996,6 +1996,7 @@ function renderDirectory() {
         const email     = state.emails[s.name]  || '';
         const birthday  = state.birthdays[s.name]  || '';
         const hireDate  = (state.hireDates && state.hireDates[s.name]) || '';
+        const floorDate = (state.floorDates && state.floorDates[s.name]) || '';
         const empShift  = state.empShifts[s.name]    || '';
         const empFTE    = state.empFTE[s.name]        || '';
         const emp48     = state.emp48hr[s.name]       || false;
@@ -2216,6 +2217,7 @@ function renderDirectory() {
           <td class="dir-col-collapsible">${floatCell}</td>
           <td><input type="text" class="phone-input" style="width:80px;" value="${birthday}" placeholder="MM/DD" onblur="saveBday('${safe}',this.value)" title="Birthday (MM/DD)"></td>
           <td><input type="date" class="phone-input" style="width:120px;" value="${hireDate}" onblur="saveHireDate('${safe}',this.value)" title="Date of Hire"></td>
+          <td><input type="date" class="phone-input" style="width:120px;" value="${floorDate}" onblur="saveFloorDate('${safe}',this.value)" title="Unit/Floor start date — no sitting for 3 weeks after (Float &amp; Sitter board)"></td>
           <td><input type="tel" class="phone-input" value="${phone}" placeholder="(607) 555-0000" onblur="savePhone('${safe}',this.value)"></td>
           <td><input type="email" class="phone-input" style="width:150px;" value="${email}" placeholder="email@arnot.org" onblur="saveEmail('${safe}',this.value)"></td>
           <td>${textBtn}</td>

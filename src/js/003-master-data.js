@@ -63,7 +63,7 @@ function rebuildMasterStaff() {
   const EXCLUDED = ['Ron Higley', 'Ronald Higley'];
   const roster = MASTER_STAFF
     .filter(s => s.job !== 'UC' && s.job !== 'NM' && !EXCLUDED.includes(s.name))
-    .map(s => ({ name: s.name, role: s.job, status: 'active' }));
+    .map(s => ({ name: s.name, role: s.job, status: 'active', floorDate: (state.floorDates && state.floorDates[s.name]) || '' }));
 
   const cfg = getSBConfig();
   if (cfg.enabled && cfg.url && cfg.key) {
@@ -138,6 +138,7 @@ let state = {
   birthdays: {},     // { name: "MM/DD" }
   anniversaries: {}, // { name: "MM/DD/YYYY" }
   hireDates: {},     // { name: "YYYY-MM-DD" } — date of hire
+  floorDates: {},    // { name: "YYYY-MM-DD" } — date started on the unit/floor (Dash: no sitting for 3 weeks after)
   certs: {},         // { name: { ACLS: "MM/DD/YYYY", BLS: "...", NIHSS: "...", License: "..." } }
   pendingEdu: {},    // { name: [items...] }  — overrides PENDING_EDUCATION when imported
   eduRole: 'ALL',
