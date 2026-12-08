@@ -2995,6 +2995,7 @@ if (new URLSearchParams(location.search).get('vf')) {
           <th class="dir-col-collapsible">Float / Sitter</th>
           <th>🎂 Birthday</th>
           <th>📅 Hire Date</th>
+          <th title="Date started on the unit/floor — Float &amp; Sitter board blocks sitting for 3 weeks after this date">🏥 Unit/Floor Date</th>
           <th>Phone</th>
           <th>Email</th>
           <th>Text</th>
@@ -6485,7 +6486,7 @@ function rebuildMasterStaff() {
   const EXCLUDED = ['Ron Higley', 'Ronald Higley'];
   const roster = MASTER_STAFF
     .filter(s => s.job !== 'UC' && s.job !== 'NM' && !EXCLUDED.includes(s.name))
-    .map(s => ({ name: s.name, role: s.job, status: 'active' }));
+    .map(s => ({ name: s.name, role: s.job, status: 'active', floorDate: (state.floorDates && state.floorDates[s.name]) || '' }));
 
   const cfg = getSBConfig();
   if (cfg.enabled && cfg.url && cfg.key) {
@@ -6560,6 +6561,7 @@ let state = {
   birthdays: {},     // { name: "MM/DD" }
   anniversaries: {}, // { name: "MM/DD/YYYY" }
   hireDates: {},     // { name: "YYYY-MM-DD" } — date of hire
+  floorDates: {},    // { name: "YYYY-MM-DD" } — date started on the unit/floor (Dash: no sitting for 3 weeks after)
   certs: {},         // { name: { ACLS: "MM/DD/YYYY", BLS: "...", NIHSS: "...", License: "..." } }
   pendingEdu: {},    // { name: [items...] }  — overrides PENDING_EDUCATION when imported
   eduRole: 'ALL',
@@ -14446,7 +14448,7 @@ function renderDirectory() {
   if (smsPanel) smsPanel.style.display = (shiftTab === 'OFF_ALL') ? 'block' : 'none';
 
   tbody.innerHTML = staff.length === 0
-    ? `<tr><td colspan="15" style="text-align:center;color:var(--text3);padding:20px;font-style:italic;">No staff match this filter.</td></tr>`
+    ? `<tr><td colspan="16" style="text-align:center;color:var(--text3);padding:20px;font-style:italic;">No staff match this filter.</td></tr>`
     : staff.map(s => {
         const isWorking = working.has(s.name);
         const cls       = isWorking ? 'working-today' : 'off-today';
@@ -14457,6 +14459,7 @@ function renderDirectory() {
         const email     = state.emails[s.name]  || '';
         const birthday  = state.birthdays[s.name]  || '';
         const hireDate  = (state.hireDates && state.hireDates[s.name]) || '';
+        const floorDate = (state.floorDates && state.floorDates[s.name]) || '';
         const empShift  = state.empShifts[s.name]    || '';
         const empFTE    = state.empFTE[s.name]        || '';
         const emp48     = state.emp48hr[s.name]       || false;
@@ -14677,6 +14680,7 @@ function renderDirectory() {
           <td class="dir-col-collapsible">${floatCell}</td>
           <td><input type="text" class="phone-input" style="width:80px;" value="${birthday}" placeholder="MM/DD" onblur="saveBday('${safe}',this.value)" title="Birthday (MM/DD)"></td>
           <td><input type="date" class="phone-input" style="width:120px;" value="${hireDate}" onblur="saveHireDate('${safe}',this.value)" title="Date of Hire"></td>
+          <td><input type="date" class="phone-input" style="width:120px;" value="${floorDate}" onblur="saveFloorDate('${safe}',this.value)" title="Unit/Floor start date — no sitting for 3 weeks after (Float &amp; Sitter board)"></td>
           <td><input type="tel" class="phone-input" value="${phone}" placeholder="(607) 555-0000" onblur="savePhone('${safe}',this.value)"></td>
           <td><input type="email" class="phone-input" style="width:150px;" value="${email}" placeholder="email@arnot.org" onblur="saveEmail('${safe}',this.value)"></td>
           <td>${textBtn}</td>
@@ -15531,6 +15535,12 @@ function expandAllEdu() {
 function saveBday(name, val) { state.birthdays[name] = val; persistSave(); }
 function saveAnniv(name, val) { state.anniversaries[name] = val; persistSave(); }
 function saveHireDate(name, val) { if (!state.hireDates) state.hireDates = {}; state.hireDates[name] = val; persistSave(); }
+function saveFloorDate(name, val) {
+  if (!state.floorDates) state.floorDates = {};
+  if ((state.floorDates[name] || '') === (val || '')) return;
+  state.floorDates[name] = val; persistSave();
+  if (typeof rebuildMasterStaff === 'function') rebuildMasterStaff(); // re-pushes float_roster so the Float & Sitter board sees the new date
+}
 
 // ── Staff Profile (New Team Member Profile) ────────────────────
 // ════════════════════════════════════════════════════════════════
@@ -15606,6 +15616,7 @@ async function openEmployeeHub(name) {
   const birthday  = state.birthdays?.[name] || '';
   const anniv     = state.anniversaries?.[name] || '';
   const hireDate  = state.hireDates?.[name] || '';
+  const floorDate = state.floorDates?.[name] || '';
   const fte       = state.empFTE?.[name] || '';
   const shiftPref = state.empShifts?.[name] || '';
   const weekend   = state.empWeekend?.[name] || '';
@@ -15621,6 +15632,7 @@ async function openEmployeeHub(name) {
     ehRow('Phone', phone) +
     ehRow('Email', email) +
     ehRow('Hire Date', hireDate) +
+    ehRow('Unit/Floor Date', floorDate) +
     ehRow('Birthday', birthday) +
     ehRow('Anniversary', anniv) +
     ehRow('FTE', fte) +
@@ -18480,7 +18492,7 @@ function spPullAndMerge() { sbPoll(); }
 function buildSavePayload() {
   return {
     phones: state.phones, emails: state.emails, birthdays: state.birthdays,
-    anniversaries: state.anniversaries, hireDates: state.hireDates, notes: state.notes,
+    anniversaries: state.anniversaries, hireDates: state.hireDates, floorDates: state.floorDates, notes: state.notes,
     chargeNurses: state.chargeNurses, charge3C: state.charge3C, staff3C: state.staff3C, codeResponseTeam: state.codeResponseTeam,
     trackingData: state.trackingData, vacancyBudgets: state.vacancyBudgets,
     empShifts: state.empShifts, empFTE: state.empFTE, empNotes: state.empNotes,
@@ -18566,7 +18578,7 @@ async function persistSave() {
                 // Person-keyed dictionaries: merge entry-by-entry so a
                 // number/date added on another device isn't discarded —
                 // local (this tab's in-flight edit) wins per-key on top.
-                ['phones','emails','birthdays','anniversaries','hireDates','notes'].forEach(k => {
+                ['phones','emails','birthdays','anniversaries','hireDates','floorDates','notes'].forEach(k => {
                   if (remote[k] && typeof remote[k] === 'object') {
                     state[k] = Object.assign({}, remote[k], state[k] || {});
                   }
@@ -18582,7 +18594,7 @@ async function persistSave() {
                 }
                 data.phones = state.phones; data.emails = state.emails;
                 data.birthdays = state.birthdays; data.anniversaries = state.anniversaries;
-                data.hireDates = state.hireDates; data.notes = state.notes;
+                data.hireDates = state.hireDates; data.floorDates = state.floorDates; data.notes = state.notes;
                 data.removedStaff = state.removedStaff; data.customStaff = state.customStaff;
                 Object.keys(remote).forEach(k => { if (data[k] === undefined) data[k] = state[k]; });
                 showSaveBanner(`☁️ Merged another device\u2019s changes before saving (build ${CC_BUILD})`);
@@ -18694,6 +18706,7 @@ function applyLoadedData(data) {
     if (has('birthdays'))     state.birthdays     = data.birthdays     || {};
     if (has('anniversaries')) state.anniversaries = data.anniversaries || {};
     if (has('hireDates'))    state.hireDates    = data.hireDates    || {};
+    if (has('floorDates'))   state.floorDates   = data.floorDates   || {};
     if (has('notes'))         state.notes         = data.notes         || {};
     if (has('chargeNurses'))  state.chargeNurses  = data.chargeNurses  || {};
     if (has('charge3C'))      state.charge3C      = data.charge3C      || {};
@@ -18812,6 +18825,7 @@ function exportBackup() {
     emails:           state.emails,
     birthdays:        state.birthdays,
     anniversaries:    state.anniversaries,
+    floorDates:       state.floorDates,
     notes:            state.notes,
     chargeNurses:     state.chargeNurses,
     charge3C:         state.charge3C,
@@ -18880,6 +18894,7 @@ function importBackup(e) {
       if (has2('emails'))           state.emails           = data.emails           || {};
       if (has2('birthdays'))        state.birthdays        = data.birthdays        || {};
       if (has2('anniversaries'))    state.anniversaries    = data.anniversaries    || {};
+      if (has2('floorDates'))       state.floorDates       = data.floorDates       || {};
       if (has2('notes'))            state.notes            = data.notes            || {};
       if (has2('chargeNurses'))     state.chargeNurses     = data.chargeNurses     || {};
       if (has2('charge3C'))         state.charge3C         = data.charge3C         || {};
