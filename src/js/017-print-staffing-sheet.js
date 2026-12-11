@@ -1233,7 +1233,8 @@ function printUnitDailyReport() {
   // Certs expiring/due
   function certClass(dateStr) {
     if (!dateStr) return '';
-    const d = new Date(dateStr + 'T12:00:00'), now = new Date(), diff = (d-now)/86400000;
+    const md = String(dateStr).match(/^\s*(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\s*$/);
+    const d = md ? new Date(+md[3] < 100 ? 2000 + +md[3] : +md[3], md[1]-1, +md[2], 12) : new Date(dateStr + 'T12:00:00'), now = new Date(), diff = (d-now)/86400000;
     if (diff < 0)  return 'expired';
     if (diff < 30) return 'critical';
     if (diff < 90) return 'soon';
@@ -1305,7 +1306,7 @@ function printUnitDailyReport() {
     if (!s || s === '—') return null;
     const p = String(s).split('/');
     if (p.length !== 3) return null;
-    const t = new Date(+p[2], +p[0]-1, +p[1]).getTime();
+    const t = new Date(+p[2] < 100 ? 2000 + +p[2] : +p[2], +p[0]-1, +p[1]).getTime();
     return isNaN(t) ? null : t;
   }
   function staffRoleLookup(name) {

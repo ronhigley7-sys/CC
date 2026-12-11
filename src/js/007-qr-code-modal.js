@@ -279,7 +279,7 @@ function certDaysLeft(dateStr) {
   if (!dateStr) return null;
   const parts = dateStr.split('/');
   if (parts.length < 3) return null;
-  const d = new Date(`${parts[2]}-${parts[0].padStart(2,'0')}-${parts[1].padStart(2,'0')}`);
+  const d = new Date(`${parts[2].trim().length === 2 ? '20' + parts[2].trim() : parts[2]}-${parts[0].padStart(2,'0')}-${parts[1].padStart(2,'0')}`);
   if (isNaN(d)) return null;
   return Math.round((d - new Date()) / 86400000);
 }
@@ -585,7 +585,7 @@ function renderExpReport() {
     if (!str) return null;
     const parts = str.split('/');
     if (parts.length < 3) return null;
-    const d = new Date(`${parts[2]}-${parts[0].padStart(2,'0')}-${parts[1].padStart(2,'0')}`);
+    const d = new Date(`${parts[2].trim().length === 2 ? '20' + parts[2].trim() : parts[2]}-${parts[0].padStart(2,'0')}-${parts[1].padStart(2,'0')}`);
     return isNaN(d) ? null : d;
   }
 
