@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var FORM = 'https://ronhigley7-sys.github.io/schedule-form/';
+  var FORM = 'https://ronhigley7-sys.github.io/3B-3C-staff-schedule-preference-form/';
   var invites = [], subs = [], msg = '', loaded = false;
   var TD = 'padding:5px 8px;font-size:12px;border-bottom:1px solid var(--border);text-align:left;';
   var IN = 'background:var(--slate);border:1px solid var(--border);border-radius:4px;padding:4px 6px;color:var(--white);font-size:12px;';
