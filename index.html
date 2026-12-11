@@ -41323,8 +41323,26 @@ var CC_SYNC_VERSION = 'sync-v2';
 
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
   function nice(d) { return d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : ''; }
-  function first(n) { var p = String(n || '').split(','); return (p.length > 1 ? p[1] : p[0]).trim(); }
+  function first(n) { var p = String(n || '').split(','); return (p.length > 1 ? p[1] : p[0]).trim().split(/\s+/)[0]; }
   function full(n) { var p = String(n || '').split(','); return p.length > 1 ? p[1].trim() + ' ' + p[0].trim() : n; }
+  var DEFAULTS = {
+    signature: 'Ron Higley, BSN, RN\nNurse Manager, 3B/3C',
+    contact: 'ronald.higley@arnothealth.org',
+    leaders: 'Ron Higley, BSN, RN (Nurse Manager) and Emily Belknap, RN (Assistant Manager)',
+    nee: 'the Clute building, across from the ED',
+    parking: 'Employee parking is behind the helicopter pad (free). Never park in patient or visitor parking',
+    bring: 'Photo ID and your I-9 documents, your nursing license (nurses), and any BLS/ACLS cards you already have',
+    lunch: 'Please bring a lunch or money to buy one. Breaks will be reviewed on day one.',
+    note: 'I am glad you chose our team. My door is open, and I want your first weeks to feel supported.',
+    after: 'After classroom orientation you will join us on 3B/3C with your preceptor. Your first unit shift starts with a tour, safety equipment, emergency procedures and your orientation plan.'
+  };
+  var DATES = [['unit', 'First day on the unit'], ['lab', 'Lab draw'], ['bls', 'BLS'], ['acls', 'ACLS'], ['ekg', 'EKG interpretation']];
+  function cell(saved, names) {
+    var ph = state.phones || {};
+    return saved || names.map(function (n) { return ph[n]; }).filter(Boolean)[0] || '';
+  }
+  function ronCell(w) { return cell(w.ronCell, ['Higley, Ronald', 'Ron Higley']); }
+  function emilyCell(w) { return cell(w.emilyCell, ['Belknap, Emily', 'Emily Belknap']); }
   function info() { if (!state.welcomeInfo) state.welcomeInfo = {}; return state.welcomeInfo; }
   function isAgency(n) { return !!((state.agencyDates || {})[n] || {}).isAgency; }
   function names() {
@@ -41336,21 +41354,52 @@ var CC_SYNC_VERSION = 'sync-v2';
   function person(n) {
     var ob = (state.onboarding || {})[n] || {}, od = (state.orientation || {})[n] || {};
     var s = MASTER_STAFF.filter(function (x) { return x.name === n; })[0] || {};
-    return { role: s.job || ob.role || '', start: ob.startDate || od.startDate || '', buddy: od.buddy || ob.buddy || '', preceptor: od.preceptor || '', profile: od.profile || {}, email: (state.emails || {})[n] || '' };
+    return { role: s.job || ob.role || '', start: ob.startDate || od.startDate || '', buddy: od.buddy || ob.buddy || '', preceptor: od.preceptor || '', profile: od.profile || {}, dates: ob.dates || {}, email: (state.emails || {})[n] || '' };
   }
 
   function build(n, k) {
     var p = person(n), w = info();
-    var me = w.signature || '[your name and title]', contact = w.contact || '[your phone and email]', leaders = w.leaders || '[unit leaders and their roles]';
+    var me = w.signature || DEFAULTS.signature, contact = w.contact || DEFAULTS.contact, leaders = w.leaders || DEFAULTS.leaders;
     var buddy = p.buddy ? full(p.buddy) : '[onboarding buddy name]', buddyMail = p.buddy ? (state.emails || {})[p.buddy] || '' : '';
-    var form = link || '[schedule form link]', start = p.start ? nice(p.start) : '[start date]', nee = w.nee || '[NEE report location and time]';
+    var form = link || '[schedule form link]', start = p.start ? nice(p.start) : '[start date]', nee = w.nee || DEFAULTS.nee + ' at 0800';
     var role = p.role || '[role]', hi = 'Hi ' + first(n) + '!';
     function out(to, subject, lines, cc) { return { to: to, cc: cc || '', subject: subject, body: lines.join('\n') }; }
     var formLines = ['Please fill in your schedule preference form on your phone (shift, weekends, holidays and time off). This link is just for you:', form];
-    if (k === 'welcome') return out(p.email, 'Welcome to 3B/3C at Centralus Health!', [hi, '',
-      'Welcome to our team! We are excited to have you join us and look forward to helping you settle into your new role.', '',
-      'Leadership on our unit: ' + leaders + '. We will meet with you routinely throughout orientation.', '']
-      .concat(formLines, ['', 'Questions or concerns at any time: ' + contact, '', 'Looking forward to working with you,', me]));
+    if (k === 'welcome') {
+      var v = function (id) { return w[id] || DEFAULTS[id]; };
+      var isCA = /^(CA|CNA|PCA|PCT)\b/i.test(role), isRN = /^RN\b/i.test(role);
+      var length = isCA ? 'about a week' : isRN ? 'almost two weeks' : '';
+      var dated = DATES.filter(function (d) { return p.dates[d[0]]; }).map(function (d) { return '- ' + d[1] + ': ' + nice(p.dates[d[0]]); });
+      return out(p.email, 'Welcome to 3B/3C at Centralus Health!', [hi, '',
+        'Welcome to our team! We are excited to have you join us' + (p.role ? ' as our new ' + role : '') + '.', v('note'), '',
+        'YOUR FIRST DAY',
+        '- Start date: ' + start,
+        '- Hours: 0800-1630',
+        '- Report to: ' + v('nee'),
+        '- Parking: ' + v('parking'),
+        '- Dress: business casual',
+        '- Bring: ' + v('bring'),
+        '- Lunch and breaks: ' + v('lunch'),
+        '',
+        'PARKING RULES (policy OA.510)',
+        '- Register every vehicle you drive in UKG during onboarding, keep it up to date, and display your permit.',
+        '- Visitor Lot 1A is allowed only weekdays 1830-0730, weekends and holidays. Move your car before 0730.',
+        '- Parking in patient or visitor areas results in a written warning on the first violation.', '',
+        'CALLING IN OR RUNNING LATE',
+        '- During Education: call Patricia Kelly at 607-737-4592.',
+        '- Once on the unit: call Nursing Services at 607-737-4265 and 3B at 607-737-4340, and text Ron (' + (ronCell(w) || '[Ron cell]') + ') or Emily (' + (emilyCell(w) || '[Emily cell]') + ').', '',
+        'ORIENTATION',
+        'You will be with HR and then Education' + (length ? ' for ' + length : '') + ' before you arrive on the unit.']
+        .concat(dated.length ? ['', 'Your dates:'].concat(dated) : [],
+          ['Dates for ' + (dated.length ? 'any other ' : '') + (isCA ? 'lab draws, BLS and other classes' : 'lab draws, BLS or ACLS, EKG interpretation and other classes') + ' will be determined at a later date.', '',
+          'ON THE UNIT', v('after'),
+          'Preceptor: ' + (p.preceptor ? full(p.preceptor) : 'to be announced'),
+          'Onboarding buddy: ' + (p.buddy ? full(p.buddy) : 'to be announced'),
+          'We will meet every two weeks for your first 8 weeks, with check-ins at 30, 60 and 90 days.', '',
+          'YOUR SCHEDULE'], formLines, ['',
+          'YOUR LEADERS', leaders, 'Ron: ' + (ronCell(w) || '[Ron cell]'), 'Emily: ' + (emilyCell(w) || '[Emily cell]'), 'Questions at any time: ' + contact, '',
+          'Looking forward to working with you,', me]));
+    }
     if (k === 'agency') return out(p.email, 'Welcome to 3B/3C at Arnot Ogden', [hi, '',
       'Welcome to 3B/3C. We are glad to have you with us' + (p.start ? ', starting ' + nice(p.start) : '') + '.', ''].concat(formLines, ['',
       'On your first shift we will review:', '- Unit tour, safety equipment and emergency procedures', '- Chain of command', '- Scheduling, call off and time off requests', '- Time clock, dress code and attendance', '- Incident and injury reporting', '- Epic, badge and HealthStream access', '',
@@ -41360,7 +41409,7 @@ var CC_SYNC_VERSION = 'sync-v2';
       'Your preceptor or trainer will teach you the job. Your buddy is an extra source of support as you learn your new role.', '', 'Once again, welcome to the team!', '', 'Looking forward to seeing you soon,', me], buddyMail || '');
     if (k === 'nee') return out(p.email, 'Welcome! What to expect on day one', [hi, '',
       'We are so glad you are joining us. On your first day (' + start + ') you will attend New Employee Experience (NEE).', 'Please report to: ' + nee, '',
-      'After NEE: ' + (w.after || '[where to go after NEE, or whether to come to the unit first]'), '',
+      'After NEE: ' + (w.after || DEFAULTS.after), '',
       'Questions? We are here for you.', 'Your leader: ' + contact, 'Onboarding buddy: ' + buddy + (buddyMail ? ' (' + buddyMail + ')' : ''), '', 'Best,', me]);
     if (k === 'team') {
       var pr = p.profile, about = [['Favorite food/candy/snack', pr.food], ['Favorite movie', pr.movie], ['Hobbies', pr.hobbies], ['Proud of', pr.proudOf], ['Perfect day', pr.perfectDay]]
@@ -41390,9 +41439,10 @@ var CC_SYNC_VERSION = 'sync-v2';
     host.innerHTML = '<details id="wl-box" class="card" style="margin-bottom:14px;"' + (open || sel ? ' open' : '') + '><summary class="card-title" style="cursor:pointer;">✉ Welcome emails (new hires and agency)</summary>' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:10px;">' +
       '<label style="font-size:11px;color:var(--text3);">Person<select id="wl-who" style="' + IN + '"><option value="">Choose…</option>' + list.map(function (n) { return '<option' + (n === sel ? ' selected' : '') + ' value="' + esc(n) + '">' + esc(n) + (isAgency(n) ? ' (agency)' : '') + '</option>'; }).join('') + '</select></label>' +
-      (sel ? field('email', 'Their personal email', person(sel).email, 'email') : '') + field('signature', 'My name and title', w.signature || '') + field('contact', 'My phone and email', w.contact || '') +
-      field('leaders', 'Unit leaders and roles', w.leaders || '') + field('nee', 'NEE report location and time', w.nee || '') + field('after', 'Plan after NEE', w.after || '') +
+      (sel ? field('email', 'Their personal email', person(sel).email, 'email') : '') + field('signature', 'My name and title', w.signature || DEFAULTS.signature.replace('\n', ', ')) + field('contact', 'My phone and email', w.contact || DEFAULTS.contact) +
+      field('leaders', 'Unit leaders and roles', w.leaders || DEFAULTS.leaders) + [['nee', 'Report to (day one)'], ['parking', 'Parking'], ['bring', 'What to bring'], ['lunch', 'Lunch and breaks'], ['ronCell', 'Ron cell (for texts)'], ['emilyCell', 'Emily cell (for texts)'], ['note', 'My personal note'], ['after', 'First unit shift plan']].map(function (f) { return field(f[0], f[1], f[0] === 'ronCell' ? ronCell(w) : f[0] === 'emilyCell' ? emilyCell(w) : w[f[0]] || DEFAULTS[f[0]] || ''); }).join('') +
       field('start', 'Form: schedule starts', w.formStart || '', 'date') + field('due', 'Form: return by', w.formDue || '', 'date') + '</div>' +
+      (sel ? '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px;">' + field('d-start', 'Their start date', person(sel).start, 'date') + DATES.map(function (d) { return field('d-' + d[0], d[1], person(sel).dates[d[0]] || '', 'date'); }).join('') + '</div>' : '') +
       (sel ? '<div style="margin:10px 0 6px;display:flex;gap:6px;flex-wrap:wrap;">' + kinds.map(function (k) { return '<button class="btn btn-sm ' + (k[0] === kind ? 'btn-primary' : 'btn-ghost') + '" data-wl-kind="' + k[0] + '">' + k[1] + '</button>'; }).join('') + '</div>' +
         '<div style="font-size:12px;margin-bottom:4px;">To: ' + esc(draft.to || '(add in your mail program)') + (draft.cc ? ' · Cc: ' + esc(draft.cc) : '') + '<br>Subject: ' + esc(draft.subject) + '</div>' +
         '<textarea id="wl-body" rows="14" style="' + IN + 'font-family:inherit;">' + esc(draft.body) + '</textarea>' +
@@ -41400,13 +41450,23 @@ var CC_SYNC_VERSION = 'sync-v2';
       '<div role="status" style="font-size:12px;margin-top:6px;color:var(--amber2);">' + esc(msg) + '</div></details>';
 
     document.getElementById('wl-who').onchange = function () { choose(this.value); };
-    ['signature', 'contact', 'leaders', 'nee', 'after', 'start', 'due', 'email'].forEach(function (id) {
+    ['signature', 'contact', 'leaders', 'nee', 'parking', 'bring', 'lunch', 'ronCell', 'emilyCell', 'note', 'after', 'start', 'due', 'email'].forEach(function (id) {
       var el = document.getElementById('wl-' + id);
       if (el) el.onchange = function () {
         if (id === 'email') { if (!state.emails) state.emails = {}; state.emails[sel] = el.value.trim(); }
         else info()[id === 'start' ? 'formStart' : id === 'due' ? 'formDue' : id] = el.value.trim();
         persistSave();
         if (id === 'start' || id === 'due') choose(sel); else render();
+      };
+    });
+    ['start'].concat(DATES.map(function (d) { return d[0]; })).forEach(function (id) {
+      var el = document.getElementById('wl-d-' + id);
+      if (el) el.onchange = function () {
+        if (!state.onboarding) state.onboarding = {};
+        var ob = state.onboarding[sel] = state.onboarding[sel] || { role: person(sel).role, done: {} };
+        if (id === 'start') ob.startDate = el.value;
+        else { ob.dates = ob.dates || {}; ob.dates[id] = el.value; }
+        persistSave(); render();
       };
     });
     host.querySelectorAll('[data-wl-kind]').forEach(function (b) { b.onclick = function () { kind = b.dataset.wlKind; msg = ''; render(); }; });
