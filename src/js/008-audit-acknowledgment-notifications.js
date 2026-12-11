@@ -2368,6 +2368,7 @@ function buildSavePayload() {
     equipmentLog: state.equipmentLog, shiftTargets: state.shiftTargets,
     customOriMilestones: state.customOriMilestones, customOriGoals: state.customOriGoals,
     onboarding: state.onboarding, offboarding: state.offboarding,
+    welcomeInfo: state.welcomeInfo || {},
     coaching: state.coaching, placements: state.placements, dates: state.dates,
     docOpps: state.docOpps || {},
     fallRoundData: state.fallRoundData || [],
@@ -2614,6 +2615,7 @@ function applyLoadedData(data) {
     if (has('customOriGoals')) state.customOriGoals  = data.customOriGoals  || {};
     if (has('onboarding'))     state.onboarding      = data.onboarding      || {};
     if (has('offboarding'))    state.offboarding     = data.offboarding     || {};
+    if (has('welcomeInfo'))    state.welcomeInfo     = data.welcomeInfo     || {};
     if (has('coaching'))       state.coaching        = data.coaching        || {};
     if (has('placements'))     state.placements      = data.placements      || {};
     if (has('dates'))          state.dates           = data.dates           || [];

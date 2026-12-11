@@ -1804,20 +1804,20 @@ function _generateScheduleInner() {
 
   // Build locked assignments from empSetSchedule (bi-weekly: weekA=odd, weekB=even)
   // Determine week parity relative to the schedule start date
-  const startAbsWeek = Math.floor((start - new Date(2020,0,6)) / (7*24*3600*1000));
+  const startAbsWeek = Math.floor((start - new Date(2020,0,5)) / (7*24*3600*1000));
   const lockedAssignments = {};
 
   for (let d = 0; d < DAYS; d++) {
     const dt = new Date(start); dt.setDate(start.getDate()+d);
     const dateKey  = dt.toISOString().split('T')[0];
     const dowName  = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getDay()];
-    const absWeek  = Math.floor((dt - new Date(2020,0,6)) / (7*24*3600*1000));
+    const absWeek  = Math.floor((dt - new Date(2020,0,5)) / (7*24*3600*1000));
     const isWeekA  = absWeek % 2 === startAbsWeek % 2; // same parity as start = Week A
 
     Object.entries(state.empSetSchedule || {}).forEach(([name, sched]) => {
       const wkDays = isWeekA ? (sched.weekA||{}) : (sched.weekB||{});
       const assignedShift = wkDays[dowName];
-      if (!assignedShift) return;
+      if (!assignedShift || isOnVacation(name, dateKey)) return; // time off beats a set pattern
       const key = `${dateKey}|${assignedShift}`;
       if (!lockedAssignments[key]) lockedAssignments[key] = new Set();
       lockedAssignments[key].add(name);
@@ -1839,7 +1839,7 @@ function _generateScheduleInner() {
       if ((daysSinceAnchor % cycle) >= onDays) return; // currently in the "off" portion of the cycle
 
       const staffMember = MASTER_STAFF.find(m => m.name === name);
-      if (!staffMember) return;
+      if (!staffMember || isOnVacation(name, dateKey)) return;
       let assignedShift;
       if (staffMember.job === 'CA') {
         const desig = state.empShifts[name] || 'DAY';
@@ -2315,8 +2315,8 @@ function renderSchedule() {
                 if (ss) {
                   const dowName   = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()];
                   const startDate = new Date(startValue + 'T12:00:00');
-                  const startAbsW = Math.floor((startDate - new Date(2020,0,6)) / (7*24*3600*1000));
-                  const dateAbsW  = Math.floor((d - new Date(2020,0,6)) / (7*24*3600*1000));
+                  const startAbsW = Math.floor((startDate - new Date(2020,0,5)) / (7*24*3600*1000));
+                  const dateAbsW  = Math.floor((d - new Date(2020,0,5)) / (7*24*3600*1000));
                   const isWkA     = dateAbsW % 2 === startAbsW % 2;
                   const wkDays    = isWkA ? (ss.weekA||{}) : (ss.weekB||{});
                   if (wkDays[dowName] === shiftGrp) return true;

@@ -4999,6 +4999,7 @@ if (new URLSearchParams(location.search).get('vf')) {
         <button onclick="syncOnboardingToOrientation()" style="font-size:12px;padding:5px 14px;background:rgba(46,125,209,0.15);border:1px solid rgba(46,125,209,0.4);border-radius:5px;color:var(--accent2);cursor:pointer;" title="Copy all current onboarding staff into the Orientation tracker">🎓 Sync to Orientation</button>
       </div>
     </div>
+    <div id="welcome-root"></div>
     <div id="ob-list" style="display:flex;flex-direction:column;gap:12px;"></div>
   </div>
 </div>
@@ -5949,6 +5950,8 @@ if (new URLSearchParams(location.search).get('vf')) {
       <div class="section-sub">Bi-weekly work pattern for each employee · Locked into schedule generation</div>
     </div>
   </div>
+
+  <div id="prefforms-root"></div>
 
   <!-- Staffing targets editor -->
   <div class="card" style="margin-bottom:14px;">
@@ -10152,20 +10155,20 @@ function _generateScheduleInner() {
 
   // Build locked assignments from empSetSchedule (bi-weekly: weekA=odd, weekB=even)
   // Determine week parity relative to the schedule start date
-  const startAbsWeek = Math.floor((start - new Date(2020,0,6)) / (7*24*3600*1000));
+  const startAbsWeek = Math.floor((start - new Date(2020,0,5)) / (7*24*3600*1000));
   const lockedAssignments = {};
 
   for (let d = 0; d < DAYS; d++) {
     const dt = new Date(start); dt.setDate(start.getDate()+d);
     const dateKey  = dt.toISOString().split('T')[0];
     const dowName  = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getDay()];
-    const absWeek  = Math.floor((dt - new Date(2020,0,6)) / (7*24*3600*1000));
+    const absWeek  = Math.floor((dt - new Date(2020,0,5)) / (7*24*3600*1000));
     const isWeekA  = absWeek % 2 === startAbsWeek % 2; // same parity as start = Week A
 
     Object.entries(state.empSetSchedule || {}).forEach(([name, sched]) => {
       const wkDays = isWeekA ? (sched.weekA||{}) : (sched.weekB||{});
       const assignedShift = wkDays[dowName];
-      if (!assignedShift) return;
+      if (!assignedShift || isOnVacation(name, dateKey)) return; // time off beats a set pattern
       const key = `${dateKey}|${assignedShift}`;
       if (!lockedAssignments[key]) lockedAssignments[key] = new Set();
       lockedAssignments[key].add(name);
@@ -10187,7 +10190,7 @@ function _generateScheduleInner() {
       if ((daysSinceAnchor % cycle) >= onDays) return; // currently in the "off" portion of the cycle
 
       const staffMember = MASTER_STAFF.find(m => m.name === name);
-      if (!staffMember) return;
+      if (!staffMember || isOnVacation(name, dateKey)) return;
       let assignedShift;
       if (staffMember.job === 'CA') {
         const desig = state.empShifts[name] || 'DAY';
@@ -10663,8 +10666,8 @@ function renderSchedule() {
                 if (ss) {
                   const dowName   = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()];
                   const startDate = new Date(startValue + 'T12:00:00');
-                  const startAbsW = Math.floor((startDate - new Date(2020,0,6)) / (7*24*3600*1000));
-                  const dateAbsW  = Math.floor((d - new Date(2020,0,6)) / (7*24*3600*1000));
+                  const startAbsW = Math.floor((startDate - new Date(2020,0,5)) / (7*24*3600*1000));
+                  const dateAbsW  = Math.floor((d - new Date(2020,0,5)) / (7*24*3600*1000));
                   const isWkA     = dateAbsW % 2 === startAbsW % 2;
                   const wkDays    = isWkA ? (ss.weekA||{}) : (ss.weekB||{});
                   if (wkDays[dowName] === shiftGrp) return true;
@@ -15036,6 +15039,9 @@ function addEmployee() {
     };
   }
   // ─────────────────────────────────────────────────────────────
+  if (!state.onboarding) state.onboarding = {};
+  if (!state.onboarding[name]) state.onboarding[name] = { role: job, startDate: state.orientation[name].startDate, buddy: '', notes: '', done: {} };
+  window._welcomePending = name;
 
   persistSave();
   updateBackupSummary();
@@ -18589,6 +18595,7 @@ function buildSavePayload() {
     equipmentLog: state.equipmentLog, shiftTargets: state.shiftTargets,
     customOriMilestones: state.customOriMilestones, customOriGoals: state.customOriGoals,
     onboarding: state.onboarding, offboarding: state.offboarding,
+    welcomeInfo: state.welcomeInfo || {},
     coaching: state.coaching, placements: state.placements, dates: state.dates,
     docOpps: state.docOpps || {},
     fallRoundData: state.fallRoundData || [],
@@ -18835,6 +18842,7 @@ function applyLoadedData(data) {
     if (has('customOriGoals')) state.customOriGoals  = data.customOriGoals  || {};
     if (has('onboarding'))     state.onboarding      = data.onboarding      || {};
     if (has('offboarding'))    state.offboarding     = data.offboarding     || {};
+    if (has('welcomeInfo'))    state.welcomeInfo     = data.welcomeInfo     || {};
     if (has('coaching'))       state.coaching        = data.coaching        || {};
     if (has('placements'))     state.placements      = data.placements      || {};
     if (has('dates'))          state.dates           = data.dates           || [];
@@ -21012,6 +21020,13 @@ function saveOrientee() {
 
   // ── Auto-add to Directory if not already there ──────────────
   const alreadyInDir = MASTER_STAFF.some(s => s.name.toLowerCase() === name.toLowerCase());
+  const isNewHire = !alreadyInDir || window._welcomePending === name;
+  if (isNewHire) {
+    window._welcomePending = '';
+    if (!state.onboarding) state.onboarding = {};
+    const ob = state.onboarding[name] = state.onboarding[name] || { role: roleVal === 'Agency RN' ? 'RN' : roleVal, notes: '', done: {} };
+    ob.startDate = od.startDate; ob.buddy = buddy;
+  }
   if (!alreadyInDir) {
     const dirRole = roleVal === 'Agency RN' ? 'RN' : roleVal; // map Agency RN → RN for directory
     if (!state.customStaff) state.customStaff = [];
@@ -21027,6 +21042,7 @@ function saveOrientee() {
   renderDirectory();
   renderOrientationList();
   renderOrientationDetail(name);
+  if (isNewHire && window.ccWelcome) ccWelcome.open(name);
 }
 
 function deleteOrientee(name) {
@@ -24429,6 +24445,9 @@ const OB_CHECKLISTS_DEFAULT = {
       'Timekeeping system (UKG) access confirmed',
       'Unit printer and scanner access',
       'Pyxis / medication dispensing access',
+      'Xtensys ticket: role-based Epic access and training, email, hardware',
+      'HealthStream access (Arnot: email Jessamyn Nelson)',
+      'Badge access (Arnot: HR reception or security)',
     ],
     Clinical: [
       'Unit tour with charge nurse',
@@ -24439,6 +24458,42 @@ const OB_CHECKLISTS_DEFAULT = {
       'Chain of command / escalation process',
       'Shift handoff / SBAR review',
       'First scheduled shift confirmed with preceptor',
+    ],
+    'Pre-Arrival': [
+      'Welcome call and follow-up email within 1 week of acceptance',
+      'Onboarding buddy and preceptor chosen',
+      'Preceptor expectations reviewed; buddy role document sent',
+      'Buddy connection email sent',
+      'Phone call 2 weeks before start',
+      'New team member profile sent to the team (1 week before)',
+      'Phone line, keys, supplies and workspace ready',
+      'Email lists updated',
+      'First 2 weeks of schedule and assignments planned',
+      'New Employee Experience email (1 week before)',
+      'Call or text the Friday before NEE',
+    ],
+    'First Day': [
+      'Greeter assigned',
+      'Job description review',
+      'Time clock and timekeeping',
+      'Dress code and attendance policy',
+      'Scheduling, call off and PTO request process',
+      'Lockers, breaks, meals and pay day',
+      'Emergency response plan, phone and radio procedures',
+      'Incident and injury reporting',
+      'Biomed and maintenance work orders',
+      'Initial and annual education (HealthStream, certifications)',
+      'Leadership chart, contacts and employee handbook (Pulse)',
+      'Competency checklist, evaluations and 30/60/90 explained',
+    ],
+    Orientation: [
+      'Weekly preceptor reviews with meeting log and SMART goals',
+      'Leader meets every 2 weeks for first 8 weeks',
+      'Management style, huddles, staff meetings and traditions',
+      '30 day check-in (tell HR Business Partner)',
+      '60 day check-in (tell HR Business Partner)',
+      '90 day check-in (tell HR Business Partner)',
+      'Orientation documents filed in employee file',
     ],
   },
   offboarding: {
@@ -24471,10 +24526,33 @@ const OB_CHECKLISTS_DEFAULT = {
   },
 };
 
+// Agency staff get a shorter list
+const OB_CHECKLIST_AGENCY = {
+  'Before first shift': [
+    'Welcome email and schedule preference form sent',
+    'Epic, badge, HealthStream and Pyxis access requested',
+    'Buddy assigned',
+  ],
+  'First shift': [
+    'Unit tour, safety equipment and emergency procedures',
+    'Chain of command / escalation',
+    'Scheduling, call off and time off process',
+    'Time clock, dress code and attendance',
+    'Incident and injury reporting',
+    'Epic workflow: admission, pain goal and reassessment, care plan',
+    'Falls, bed alarm and sitter expectations',
+    'Unit must-know sheet given',
+  ],
+};
+function obDefaults(name, type) {
+  const agency = type === 'onboarding' && !!((state.agencyDates || {})[name] || {}).isAgency;
+  return agency ? OB_CHECKLIST_AGENCY : OB_CHECKLISTS_DEFAULT[type];
+}
+
 // Get checklist for specific employee — custom if set, else defaults
 function getObChecklist(name, type) {
   const custom = ((state.onboarding[name] || state.offboarding[name] || {}).customChecklist || {})[type];
-  return custom || OB_CHECKLISTS_DEFAULT[type];
+  return custom || obDefaults(name, type);
 }
 
 // Save a custom item edit
@@ -24485,12 +24563,12 @@ function saveObItem(name, obType, section, idx, newText) {
   if (!store[name].customChecklist[obType]) {
     store[name].customChecklist[obType] = {};
     // Copy defaults
-    Object.entries(OB_CHECKLISTS_DEFAULT[obType]).forEach(([sec, items]) => {
+    Object.entries(obDefaults(name, obType)).forEach(([sec, items]) => {
       store[name].customChecklist[obType][sec] = [...items];
     });
   }
   if (!store[name].customChecklist[obType][section]) {
-    store[name].customChecklist[obType][section] = [...(OB_CHECKLISTS_DEFAULT[obType][section] || [])];
+    store[name].customChecklist[obType][section] = [...(obDefaults(name, obType)[section] || [])];
   }
   store[name].customChecklist[obType][section][idx] = newText;
   persistSave();
@@ -24504,12 +24582,12 @@ function addObItem(name, obType, section) {
   if (!store[name].customChecklist) store[name].customChecklist = {};
   if (!store[name].customChecklist[obType]) {
     store[name].customChecklist[obType] = {};
-    Object.entries(OB_CHECKLISTS_DEFAULT[obType]).forEach(([sec, items]) => {
+    Object.entries(obDefaults(name, obType)).forEach(([sec, items]) => {
       store[name].customChecklist[obType][sec] = [...items];
     });
   }
   if (!store[name].customChecklist[obType][section]) {
-    store[name].customChecklist[obType][section] = [...(OB_CHECKLISTS_DEFAULT[obType][section] || [])];
+    store[name].customChecklist[obType][section] = [...(obDefaults(name, obType)[section] || [])];
   }
   store[name].customChecklist[obType][section].push(text.trim());
   persistSave();
@@ -24522,12 +24600,12 @@ function deleteObItem(name, obType, section, idx) {
   if (!store[name].customChecklist) store[name].customChecklist = {};
   if (!store[name].customChecklist[obType]) {
     store[name].customChecklist[obType] = {};
-    Object.entries(OB_CHECKLISTS_DEFAULT[obType]).forEach(([sec, items]) => {
+    Object.entries(obDefaults(name, obType)).forEach(([sec, items]) => {
       store[name].customChecklist[obType][sec] = [...items];
     });
   }
   if (!store[name].customChecklist[obType][section]) {
-    store[name].customChecklist[obType][section] = [...(OB_CHECKLISTS_DEFAULT[obType][section] || [])];
+    store[name].customChecklist[obType][section] = [...(obDefaults(name, obType)[section] || [])];
   }
   store[name].customChecklist[obType][section].splice(idx, 1);
   // Remove the done entry too
@@ -24644,6 +24722,7 @@ function saveObEntry() {
   if (!store[name]) entry.done = {};
   store[name] = Object.assign(store[name] || { done:{} }, entry);
   persistSave(); closeObModal(); renderOnboarding();
+  if (!isOff && !document.getElementById('ob-edit-name').value && window.ccWelcome) ccWelcome.open(name);
 }
 
 function toggleObCheck(name, type, section, key) {
@@ -24730,7 +24809,7 @@ function renderOnboarding() {
           <div style="font-size:11px;color:var(--text3);">${doneCount}/${totalItems}</div>
         </div>
         <button onclick="openObModal('${name.replace(/'/g,"\\'")}','${type}')" style="font-size:11px;padding:3px 8px;background:rgba(255,255,255,0.07);border:1px solid var(--border);border-radius:4px;color:var(--text2);cursor:pointer;">✎</button>
-        ${!isOff && state.orientation && state.orientation[name.replace(/'/g,"\\'")] ? `<button onclick="switchTab('orientation');setTimeout(()=>renderOrientationDetail('${name.replace(/'/g,"\\'")}'),100)" style="font-size:11px;padding:3px 8px;background:rgba(46,125,209,0.12);border:1px solid rgba(46,125,209,0.35);border-radius:4px;color:var(--accent2);cursor:pointer;" title="View orientation tracker">🎓</button>` : ''}
+        ${!isOff && state.orientation && state.orientation[name.replace(/'/g,"\\'")] ? `<button onclick="switchTabFromDD(document.querySelector('[data-panel=orientation]'),'ng-people');setTimeout(()=>renderOrientationDetail('${name.replace(/'/g,"\\'")}'),100)" style="font-size:11px;padding:3px 8px;background:rgba(46,125,209,0.12);border:1px solid rgba(46,125,209,0.35);border-radius:4px;color:var(--accent2);cursor:pointer;" title="View orientation tracker">🎓</button>` : ''}
         <button onclick="deleteObEntry('${name.replace(/'/g,"\\'")}','${type}')" style="font-size:11px;padding:3px 8px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:4px;color:var(--red2);cursor:pointer;">✕</button>
       </div>
       <div style="display:flex;gap:16px;padding:14px 16px;flex-wrap:wrap;">${sections}</div>
@@ -41127,6 +41206,344 @@ var CC_SYNC_VERSION = 'sync-v2';
     render(); load();
   }
   if (document.readyState === 'complete') setTimeout(arm, 3500); else window.addEventListener('load', function () { setTimeout(arm, 3500); });
+})();
+
+</script>
+<script>
+/* ──────────────────────────────────────────────────────────────
+   Staff preference forms (Staff → Staff Prefs)
+   Send each person a link to the phone form, then approve what comes back.
+   Approving saves a Directory note and feeds the schedule generator
+   (shift, weekend, CA length, time off, blocked dates, fixed pattern).
+   ────────────────────────────────────────────────────────────── */
+(function () {
+  'use strict';
+
+  var FORM = 'https://ronhigley7-sys.github.io/schedule-form/';
+  var invites = [], subs = [], msg = '', loaded = false;
+  var TD = 'padding:5px 8px;font-size:12px;border-bottom:1px solid var(--border);text-align:left;';
+  var IN = 'background:var(--slate);border:1px solid var(--border);border-radius:4px;padding:4px 6px;color:var(--white);font-size:12px;';
+  var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+  function cfg() { var c = typeof getSBConfig === 'function' ? getSBConfig() : null; return c && c.url && c.key ? c : null; }
+  function api(path, opts) {
+    var c = cfg();
+    if (!c) return Promise.reject(new Error('Supabase not connected'));
+    opts = opts || {};
+    opts.headers = Object.assign({ apikey: c.key, Authorization: 'Bearer ' + c.key, 'Content-Type': 'application/json' }, opts.headers || {});
+    return fetch(c.url + '/rest/v1/' + path, opts).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.status === 204 || (opts.method && opts.method !== 'GET' && !/representation/.test(opts.headers.Prefer || '')) ? null : r.json();
+    });
+  }
+  function load() {
+    return Promise.all([api('schedule_pref_invites?select=*&order=created_at.desc'), api('schedule_pref_submissions?select=*&order=submitted_at.desc')])
+      .then(function (v) { invites = v[0]; subs = v[1]; loaded = true; }).catch(function (e) { msg = 'Could not load forms (' + e.message + ').'; }).then(render);
+  }
+  function nice(d) { return d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''; }
+  function span(r) { return nice(r.from) + (r.to !== r.from ? ' – ' + nice(r.to) : ''); }
+  function statusOf(fte) { return fte === '0.25' ? 'PD' : fte === '0.9' || fte === '1' ? 'FT' : fte === '0.6' ? 'PT' : ''; }
+  function staffList() { return MASTER_STAFF.filter(function (s) { return /^(RN|LPN|CA|UC)$/.test(s.job); }).slice().sort(function (a, b) { return a.name.localeCompare(b.name); }); }
+
+  function latestPerPerson() {
+    var seen = {};
+    return subs.map(function (s) { var i = invites.filter(function (x) { return x.token === s.token; })[0]; return i ? { s: s, i: i } : null; })
+      .filter(function (o) { if (!o || seen[o.s.token]) return false; seen[o.s.token] = 1; return true; });
+  }
+
+  /* send: one link per person per schedule start date */
+  function send(name, how) {
+    var start = document.getElementById('pf-start').value, due = document.getElementById('pf-due').value;
+    if (!start) { msg = 'Pick the schedule start date first.'; return render(); }
+    function go(i) {
+      var link = FORM + '#t=' + i.token;
+      var text = 'Please fill in your 3B/3C schedule preference form' + (due ? ' by ' + nice(due) : '') + ': ' + link + '  This link is just for you.';
+      var phone = String((state.phones || {})[name] || '').replace(/[^\d+]/g, ''), email = (state.emails || {})[name] || '';
+      if (how === 'text') location.href = 'sms:' + phone + '?&body=' + encodeURIComponent(text);
+      else if (how === 'email') location.href = 'mailto:' + encodeURIComponent(email) + '?subject=' + encodeURIComponent('Schedule preference form') + '&body=' + encodeURIComponent(text);
+      else if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { msg = 'Copied the message for ' + name + '.'; render(); }, function () { prompt('Copy this message', text); });
+      else prompt('Copy this message', text);
+      render();
+    }
+    invite(name, start, due).then(go).catch(function (e) { msg = 'Link not created (' + e.message + ').'; render(); });
+  }
+
+  function invite(name, start, due, role) {
+    var s = MASTER_STAFF.filter(function (x) { return x.name === name; })[0] || {};
+    var find = function () { return invites.filter(function (i) { return i.name === name && (i.period_start || '') === start && (i.return_by || '') === due; })[0]; };
+    return (loaded ? Promise.resolve() : load()).then(function () {
+      if (find()) return find();
+      var fte = String((state.empFTE || {})[name] || '');
+      return api('schedule_pref_invites', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ name: name, role: s.job || role || '', status: statusOf(fte), fte: fte, period_start: start || null, return_by: due || null }) })
+        .then(function (rows) { invites.unshift(rows[0]); return rows[0]; });
+    });
+  }
+  window.ccPrefLink = function (name, start, due, role) { return invite(name, start, due, role).then(function (i) { return FORM + '#t=' + i.token; }); };
+
+  function noteText(a, approved, denied) {
+    var S = { DAY: 'Days', EVE: 'Evenings', NIGHT: 'Nights', ANY: 'No preference' };
+    var W = { ODD: 'Odd weekends', EVEN: 'Even weekends', ONLY: 'Weekends only', NONE: 'No preference', W1: '1st weekend', W2: '2nd weekend', W3: '3rd weekend', W4: '4th weekend' };
+    var L = ['SCHEDULE PREFERENCE FORM'];
+    function add(k, v) { if (v) L.push(k + ': ' + v); }
+    if (a.meet) add('WANTS TO MEET', a.issue || 'yes');
+    add('Unit', a.unit); add('Role/status/FTE', [a.role, a.status, a.fte].filter(Boolean).join(' / '));
+    add('Shift', S[a.shift]); add('Can also work', (a.can || []).join(', ')); add('Swap if needed', { DAY: 'Yes, to days', NIGHT: 'Yes, to nights', EITHER: 'Yes, either', NO: 'No' }[a.swap]); add('CA length', a.caLength); add('Weekends', W[a.weekend]);
+    add('Wk1 want', (a.want1 || []).join(' ')); add('Wk1 prefer off', (a.off1 || []).join(' ')); add('Wk2 want', (a.want2 || []).join(' ')); add('Wk2 prefer off', (a.off2 || []).join(' '));
+    add('Fixed pattern', a.fixed ? 'yes' : '');
+    add('Holidays', [a.winter, a.summer].filter(Boolean).join(' + '));
+    add('Time off approved', approved.map(span).join('; ')); add('Time off NOT approved', denied.map(span).join('; '));
+    add('Blocked', (a.blocked || []).map(span).join('; ')); add('Notes', a.notes); add('Signed', a.signature);
+    return L.join(' | ');
+  }
+
+  function datesIn(r) {
+    var out = [], d = new Date(r.from + 'T12:00:00'), end = new Date(r.to + 'T12:00:00');
+    for (var n = 0; d <= end && n < 62; n++, d.setDate(d.getDate() + 1)) out.push(d.toISOString().split('T')[0]);
+    return out;
+  }
+
+  function apply(id) {
+    var o = latestPerPerson().filter(function (x) { return x.s.id === id; })[0];
+    if (!o) return;
+    var name = o.i.name, a = o.s.answers || {}, job = (MASTER_STAFF.filter(function (x) { return x.name === name; })[0] || {}).job;
+    if (!job) { msg = name + ' is no longer in the Directory. Nothing saved.'; return render(); }
+    var off = a.timeOff || [], approved = [], denied = [], skipped = '';
+    off.forEach(function (r, n) { var box = document.querySelector('[data-pf-off="' + id + '|' + n + '"]'); (box && box.checked ? approved : denied).push(r); });
+    ['empShifts', 'empWeekend', 'empCAHours', 'empVacation', 'empSetSchedule', 'empNotes'].forEach(function (k) { if (!state[k]) state[k] = {}; });
+    if (a.shift) state.empShifts[name] = a.shift === 'ANY' ? 'BOTH' : a.shift;
+    var wk = { ODD: 'W1', EVEN: 'W2', W1: 'W1', W2: 'W2', W3: 'W3', W4: 'W4' }[a.weekend];
+    if (wk) state.empWeekend[name] = wk; else if (a.weekend) delete state.empWeekend[name];
+    if (job === 'CA' && (a.caLength === '8' || a.caLength === '12')) state.empCAHours[name] = a.caLength;
+    var vac = (state.empVacation[name] || []).map(function (x) { return typeof x === 'string' ? { date: x, type: 'VAC' } : x; });
+    approved.map(function (r) { return [r, r.type]; }).concat((a.blocked || []).map(function (r) { return [r, 'OTH']; })).forEach(function (p) {
+      datesIn(p[0]).forEach(function (d) { if (!vac.some(function (x) { return x.date === d; })) vac.push({ date: d, type: p[1] }); });
+    });
+    if (vac.length) state.empVacation[name] = vac.sort(function (x, y) { return x.date.localeCompare(y.date); });
+    if (a.fixed && ((a.want1 || []).length || (a.want2 || []).length)) {
+      var code = '';
+      if (job === 'CA') {
+        var twelve = (a.caLength || state.empCAHours[name]) === '12';
+        code = a.shift === 'DAY' ? (twelve ? 'CA_D12' : 'CA_D') : a.shift === 'NIGHT' ? (twelve ? 'CA_N12' : 'CA_N') : a.shift === 'EVE' && !twelve ? 'CA_E' : '';
+      } else if (a.shift === 'DAY' || a.shift === 'NIGHT') code = a.shift;
+      if (code) {
+        var make = function (list) { var m = {}; DAYS.forEach(function (d) { if ((list || []).indexOf(d) >= 0) m[d] = code; }); return m; };
+        state.empSetSchedule[name] = { weekA: make(a.want1), weekB: make(a.want2) };
+      } else skipped = ' Fixed pattern not locked in (no single shift picked), set it under Set Schedules.';
+    }
+    var ts = new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    state.empNotes[name] = state.empNotes[name] || [];
+    state.empNotes[name].push({ ts: ts, text: noteText(a, approved, denied) });
+    persistSave();
+    if (typeof renderDirectory === 'function') renderDirectory();
+    var when = new Date().toISOString();
+    api('schedule_pref_submissions?token=eq.' + o.s.token + '&applied_at=is.null', { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ applied_at: when }) })
+      .then(function () { o.s.applied_at = when; msg = 'Saved ' + name + ': Directory note and schedule inputs.' + skipped; })
+      .catch(function (e) { msg = 'Saved to ' + name + ', but could not mark the form done (' + e.message + ').'; })
+      .then(render);
+  }
+
+  function returned() {
+    var list = latestPerPerson().filter(function (o) { return !o.s.applied_at; });
+    if (!list.length) return '<div style="font-size:12px;color:var(--text3);">No forms waiting for approval.</div>';
+    return list.map(function (o) {
+      var a = o.s.answers || {};
+      return '<div style="border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px;">' +
+        '<div style="font-weight:700;">' + esc(o.i.name) + (a.meet ? ' <span style="color:var(--amber2);">· wants to meet</span>' : '') + '</div>' +
+        '<div style="font-size:12px;margin:4px 0;">' + esc(noteText(a, [], []).replace('SCHEDULE PREFERENCE FORM | ', '')) + '</div>' +
+        (a.timeOff || []).map(function (r, n) {
+          return '<label style="display:block;font-size:12px;"><input type="checkbox" data-pf-off="' + esc(o.s.id) + '|' + n + '"> Approve time off ' + esc(span(r)) + '</label>';
+        }).join('') +
+        '<button class="btn btn-primary btn-sm" data-pf-apply="' + esc(o.s.id) + '" style="margin-top:6px;">Save to Directory and schedule</button></div>';
+    }).join('');
+  }
+
+  function sendList() {
+    var start = (document.getElementById('pf-start') || {}).value || '';
+    return '<details style="margin-top:10px;"' + (sendList.open ? ' open' : '') + ' id="pf-send"><summary style="cursor:pointer;font-size:13px;font-weight:700;">Send forms</summary>' +
+      '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;">' + staffList().map(function (s) {
+        var inv = invites.filter(function (i) { return i.name === s.name && (!start || i.period_start === start); })[0];
+        var back = inv && subs.some(function (x) { return x.token === inv.token; });
+        function b(how, label, off) { return '<button class="btn btn-ghost btn-sm" data-pf-send="' + how + '" data-name="' + esc(s.name) + '"' + (off ? ' disabled style="opacity:.35;"' : '') + '>' + label + '</button> '; }
+        return '<tr><td style="' + TD + 'white-space:nowrap;">' + esc(s.name) + ' <span style="color:var(--text3);">' + s.job + '</span></td><td style="' + TD + 'white-space:nowrap;">' +
+          b('text', 'Text', !(state.phones || {})[s.name]) + b('email', 'Email', !(state.emails || {})[s.name]) + b('copy', 'Copy') + '</td><td style="' + TD + 'color:var(--text3);">' +
+          (back ? 'Returned' : inv ? 'Link made' : '') + '</td></tr>';
+      }).join('') + '</table></div></details>';
+  }
+
+  function render() {
+    var host = document.getElementById('prefforms-root');
+    if (!host) return;
+    var start = (document.getElementById('pf-start') || {}).value || (invites[0] && invites[0].period_start) || '';
+    var due = (document.getElementById('pf-due') || {}).value || (invites[0] && invites[0].return_by) || '';
+    var d = document.getElementById('pf-send'); sendList.open = d ? d.open : false;
+    host.innerHTML = '<div class="card" style="margin-bottom:14px;"><div class="card-header"><div class="card-title">Staff preference forms</div><button class="btn btn-ghost btn-sm" id="pf-refresh">↻ Check for returns</button></div>' +
+      '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px;font-size:12px;"><label>Schedule starts <input type="date" id="pf-start" value="' + esc(start) + '" style="' + IN + '"></label>' +
+      '<label>Return by <input type="date" id="pf-due" value="' + esc(due) + '" style="' + IN + '"></label></div>' +
+      '<div role="status" style="font-size:12px;margin-bottom:8px;">' + esc(msg) + '</div>' + (loaded ? returned() + sendList() : '') + '</div>';
+    document.getElementById('pf-refresh').onclick = function () { msg = ''; load(); };
+    document.getElementById('pf-start').onchange = render;
+    host.querySelectorAll('[data-pf-send]').forEach(function (b) { b.onclick = function () { send(b.dataset.name, b.dataset.pfSend); }; });
+    host.querySelectorAll('[data-pf-apply]').forEach(function (b) { b.onclick = function () { b.disabled = true; apply(b.dataset.pfApply); }; });
+  }
+
+  document.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('[data-panel="staffprefs"]')) { msg = ''; render(); load(); }
+  });
+  function arm() { render(); load(); }
+  if (document.readyState === 'complete') setTimeout(arm, 3600); else window.addEventListener('load', function () { setTimeout(arm, 3600); });
+})();
+
+</script>
+<script>
+/* ──────────────────────────────────────────────────────────────
+   New hire / agency welcome emails (Staff → Onboard/Off)
+   Wording follows the Centralus onboarding guide email templates.
+   Opens a draft in the mail program; nothing is sent from here.
+   ────────────────────────────────────────────────────────────── */
+(function () {
+  'use strict';
+
+  var sel = '', kind = 'welcome', link = '', msg = '', draft = null;
+  var IN = 'background:var(--slate);border:1px solid var(--border);border-radius:4px;padding:5px 7px;color:var(--white);font-size:12px;width:100%;';
+  var KINDS = {
+    staff: [['welcome', '1. Welcome + schedule form'], ['buddy', '2. Introduce buddy'], ['nee', '3. Week before NEE'], ['team', '4. Tell the team'], ['ask', '5. Buddy role']],
+    agency: [['agency', 'Agency welcome + schedule form']]
+  };
+
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+  function nice(d) { return d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : ''; }
+  function first(n) { var p = String(n || '').split(','); return (p.length > 1 ? p[1] : p[0]).trim(); }
+  function full(n) { var p = String(n || '').split(','); return p.length > 1 ? p[1].trim() + ' ' + p[0].trim() : n; }
+  function info() { if (!state.welcomeInfo) state.welcomeInfo = {}; return state.welcomeInfo; }
+  function isAgency(n) { return !!((state.agencyDates || {})[n] || {}).isAgency; }
+  function names() {
+    var all = {};
+    MASTER_STAFF.forEach(function (s) { all[s.name] = 1; });
+    Object.keys(state.onboarding || {}).forEach(function (n) { all[n] = 1; });
+    return Object.keys(all).sort();
+  }
+  function person(n) {
+    var ob = (state.onboarding || {})[n] || {}, od = (state.orientation || {})[n] || {};
+    var s = MASTER_STAFF.filter(function (x) { return x.name === n; })[0] || {};
+    return { role: s.job || ob.role || '', start: ob.startDate || od.startDate || '', buddy: od.buddy || ob.buddy || '', preceptor: od.preceptor || '', profile: od.profile || {}, email: (state.emails || {})[n] || '' };
+  }
+
+  function build(n, k) {
+    var p = person(n), w = info();
+    var me = w.signature || '[your name and title]', contact = w.contact || '[your phone and email]', leaders = w.leaders || '[unit leaders and their roles]';
+    var buddy = p.buddy ? full(p.buddy) : '[onboarding buddy name]', buddyMail = p.buddy ? (state.emails || {})[p.buddy] || '' : '';
+    var form = link || '[schedule form link]', start = p.start ? nice(p.start) : '[start date]', nee = w.nee || '[NEE report location and time]';
+    var role = p.role || '[role]', hi = 'Hi ' + first(n) + '!';
+    function out(to, subject, lines, cc) { return { to: to, cc: cc || '', subject: subject, body: lines.join('\n') }; }
+    var formLines = ['Please fill in your schedule preference form on your phone (shift, weekends, holidays and time off). This link is just for you:', form];
+    if (k === 'welcome') return out(p.email, 'Welcome to 3B/3C at Centralus Health!', [hi, '',
+      'Welcome to our team! We are excited to have you join us and look forward to helping you settle into your new role.', '',
+      'Leadership on our unit: ' + leaders + '. We will meet with you routinely throughout orientation.', '']
+      .concat(formLines, ['', 'Questions or concerns at any time: ' + contact, '', 'Looking forward to working with you,', me]));
+    if (k === 'agency') return out(p.email, 'Welcome to 3B/3C at Arnot Ogden', [hi, '',
+      'Welcome to 3B/3C. We are glad to have you with us' + (p.start ? ', starting ' + nice(p.start) : '') + '.', ''].concat(formLines, ['',
+      'On your first shift we will review:', '- Unit tour, safety equipment and emergency procedures', '- Chain of command', '- Scheduling, call off and time off requests', '- Time clock, dress code and attendance', '- Incident and injury reporting', '- Epic, badge and HealthStream access', '',
+      'Your buddy: ' + buddy, 'Your leader: ' + contact, '', 'Thank you,', me]));
+    if (k === 'buddy') return out(p.email, 'Your onboarding buddy', [hi, '',
+      'This email is to introduce you to ' + buddy + ', who is going to be your onboarding buddy. ' + buddy + ' is included on this email, so please reach out. They are very excited to get to know you!', '',
+      'Your preceptor or trainer will teach you the job. Your buddy is an extra source of support as you learn your new role.', '', 'Once again, welcome to the team!', '', 'Looking forward to seeing you soon,', me], buddyMail || '');
+    if (k === 'nee') return out(p.email, 'Welcome! What to expect on day one', [hi, '',
+      'We are so glad you are joining us. On your first day (' + start + ') you will attend New Employee Experience (NEE).', 'Please report to: ' + nee, '',
+      'After NEE: ' + (w.after || '[where to go after NEE, or whether to come to the unit first]'), '',
+      'Questions? We are here for you.', 'Your leader: ' + contact, 'Onboarding buddy: ' + buddy + (buddyMail ? ' (' + buddyMail + ')' : ''), '', 'Best,', me]);
+    if (k === 'team') {
+      var pr = p.profile, about = [['Favorite food/candy/snack', pr.food], ['Favorite movie', pr.movie], ['Hobbies', pr.hobbies], ['Proud of', pr.proudOf], ['Perfect day', pr.perfectDay]]
+        .filter(function (a) { return a[1]; }).map(function (a) { return '- ' + a[0] + ': ' + a[1]; });
+      return out('', 'New team member starting!', ['Hi Team,', '', 'Great news! ' + full(n) + ' is starting on ' + start + ' as our new ' + role + '.' + (p.preceptor ? ' Preceptor: ' + full(p.preceptor) + '.' : '')]
+        .concat(about.length ? ['', 'A little about ' + first(n) + ':'].concat(about) : [], ['', 'Please give ' + first(n) + ' a warm welcome!', '', 'Thank you,', me]));
+    }
+    return out(buddyMail, 'You are an onboarding buddy', ['Hi ' + (p.buddy ? first(p.buddy) : '[buddy]') + ',', '',
+      'Thank you for being the onboarding buddy for ' + full(n) + ' (' + role + '), starting ' + start + '.', '',
+      'As a buddy you:', '- Welcome them to the unit and team', '- Give social and emotional support for their first three months', '- Check in informally at least every two weeks', '- Listen, and point them to resources and the chain of command', '',
+      'I will send an email connecting the two of you about two weeks before they start. Please send your own welcome after that.', '', 'Thank you,', me]);
+  }
+
+  function field(id, label, value, type) {
+    return '<label style="font-size:11px;color:var(--text3);">' + label + '<input id="wl-' + id + '" type="' + (type || 'text') + '" value="' + esc(value) + '" style="' + IN + '"></label>';
+  }
+
+  function render() {
+    var host = document.getElementById('welcome-root');
+    if (!host) return;
+    var list = names();
+    if (sel && list.indexOf(sel) < 0) sel = '';
+    var w = info(), ag = sel && isAgency(sel), kinds = KINDS[ag ? 'agency' : 'staff'];
+    if (sel && !kinds.some(function (k) { return k[0] === kind; })) kind = kinds[0][0];
+    draft = sel ? build(sel, kind) : null;
+    var open = document.getElementById('wl-box') ? document.getElementById('wl-box').open : !!sel;
+    host.innerHTML = '<details id="wl-box" class="card" style="margin-bottom:14px;"' + (open || sel ? ' open' : '') + '><summary class="card-title" style="cursor:pointer;">✉ Welcome emails (new hires and agency)</summary>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:10px;">' +
+      '<label style="font-size:11px;color:var(--text3);">Person<select id="wl-who" style="' + IN + '"><option value="">Choose…</option>' + list.map(function (n) { return '<option' + (n === sel ? ' selected' : '') + ' value="' + esc(n) + '">' + esc(n) + (isAgency(n) ? ' (agency)' : '') + '</option>'; }).join('') + '</select></label>' +
+      (sel ? field('email', 'Their personal email', person(sel).email, 'email') : '') + field('signature', 'My name and title', w.signature || '') + field('contact', 'My phone and email', w.contact || '') +
+      field('leaders', 'Unit leaders and roles', w.leaders || '') + field('nee', 'NEE report location and time', w.nee || '') + field('after', 'Plan after NEE', w.after || '') +
+      field('start', 'Form: schedule starts', w.formStart || '', 'date') + field('due', 'Form: return by', w.formDue || '', 'date') + '</div>' +
+      (sel ? '<div style="margin:10px 0 6px;display:flex;gap:6px;flex-wrap:wrap;">' + kinds.map(function (k) { return '<button class="btn btn-sm ' + (k[0] === kind ? 'btn-primary' : 'btn-ghost') + '" data-wl-kind="' + k[0] + '">' + k[1] + '</button>'; }).join('') + '</div>' +
+        '<div style="font-size:12px;margin-bottom:4px;">To: ' + esc(draft.to || '(add in your mail program)') + (draft.cc ? ' · Cc: ' + esc(draft.cc) : '') + '<br>Subject: ' + esc(draft.subject) + '</div>' +
+        '<textarea id="wl-body" rows="14" style="' + IN + 'font-family:inherit;">' + esc(draft.body) + '</textarea>' +
+        '<div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-primary btn-sm" id="wl-open">Open email</button><button class="btn btn-ghost btn-sm" id="wl-copy">Copy text</button></div>' : '') +
+      '<div role="status" style="font-size:12px;margin-top:6px;color:var(--amber2);">' + esc(msg) + '</div></details>';
+
+    document.getElementById('wl-who').onchange = function () { choose(this.value); };
+    ['signature', 'contact', 'leaders', 'nee', 'after', 'start', 'due', 'email'].forEach(function (id) {
+      var el = document.getElementById('wl-' + id);
+      if (el) el.onchange = function () {
+        if (id === 'email') { if (!state.emails) state.emails = {}; state.emails[sel] = el.value.trim(); }
+        else info()[id === 'start' ? 'formStart' : id === 'due' ? 'formDue' : id] = el.value.trim();
+        persistSave();
+        if (id === 'start' || id === 'due') choose(sel); else render();
+      };
+    });
+    host.querySelectorAll('[data-wl-kind]').forEach(function (b) { b.onclick = function () { kind = b.dataset.wlKind; msg = ''; render(); }; });
+    var o = document.getElementById('wl-open'), c = document.getElementById('wl-copy');
+    if (o) o.onclick = openMail;
+    if (c) c.onclick = function () { copy(document.getElementById('wl-body').value, 'Copied.'); };
+  }
+
+  function copy(text, done) {
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { say(done); }, function () { prompt('Copy this', text); });
+    else prompt('Copy this', text);
+  }
+  function say(m) { msg = m; var s = document.querySelector('#welcome-root [role=status]'); if (s) s.textContent = m; }
+  function openMail() {
+    var body = document.getElementById('wl-body').value;
+    if (/\[[^\]]+\]/.test(body) && !confirm('Some [bracketed] blanks are not filled in. Open the email anyway?')) return;
+    var head = 'mailto:' + encodeURIComponent(draft.to) + '?subject=' + encodeURIComponent(draft.subject) + (draft.cc ? '&cc=' + encodeURIComponent(draft.cc) : '');
+    var url = head + '&body=' + encodeURIComponent(body.replace(/\n/g, '\r\n'));
+    if (url.length > 1900) { copy(body, 'Message copied (too long to fill in automatically). Paste it into the email.'); location.href = head; }
+    else location.href = url;
+  }
+
+  /* pick a person; get their schedule form link */
+  function choose(n) {
+    sel = n; link = ''; msg = '';
+    kind = n && isAgency(n) ? 'agency' : 'welcome';
+    render();
+    if (!n || !window.ccPrefLink) return;
+    var w = info();
+    window.ccPrefLink(n, w.formStart || '', w.formDue || '', person(n).role).then(function (l) { if (sel === n) { link = l; render(); } })
+      .catch(function (e) { if (sel === n) say('Schedule form link not available (' + e.message + ').'); });
+  }
+
+  window.ccWelcome = {
+    render: render,
+    open: function (n) {
+      var tab = document.querySelector('[data-panel="onboarding"]');
+      if (tab) switchTabFromDD(tab, 'ng-people');
+      if (typeof renderOnboarding === 'function') renderOnboarding();
+      choose(n);
+      var h = document.getElementById('welcome-root'); if (h && h.scrollIntoView) h.scrollIntoView();
+    }
+  };
+  document.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('[data-panel="onboarding"]')) setTimeout(render, 0);
+  });
+  if (document.readyState === 'complete') setTimeout(render, 3600); else window.addEventListener('load', function () { setTimeout(render, 3600); });
 })();
 
 </script>

@@ -23,6 +23,9 @@ const OB_CHECKLISTS_DEFAULT = {
       'Timekeeping system (UKG) access confirmed',
       'Unit printer and scanner access',
       'Pyxis / medication dispensing access',
+      'Xtensys ticket: role-based Epic access and training, email, hardware',
+      'HealthStream access (Arnot: email Jessamyn Nelson)',
+      'Badge access (Arnot: HR reception or security)',
     ],
     Clinical: [
       'Unit tour with charge nurse',
@@ -33,6 +36,42 @@ const OB_CHECKLISTS_DEFAULT = {
       'Chain of command / escalation process',
       'Shift handoff / SBAR review',
       'First scheduled shift confirmed with preceptor',
+    ],
+    'Pre-Arrival': [
+      'Welcome call and follow-up email within 1 week of acceptance',
+      'Onboarding buddy and preceptor chosen',
+      'Preceptor expectations reviewed; buddy role document sent',
+      'Buddy connection email sent',
+      'Phone call 2 weeks before start',
+      'New team member profile sent to the team (1 week before)',
+      'Phone line, keys, supplies and workspace ready',
+      'Email lists updated',
+      'First 2 weeks of schedule and assignments planned',
+      'New Employee Experience email (1 week before)',
+      'Call or text the Friday before NEE',
+    ],
+    'First Day': [
+      'Greeter assigned',
+      'Job description review',
+      'Time clock and timekeeping',
+      'Dress code and attendance policy',
+      'Scheduling, call off and PTO request process',
+      'Lockers, breaks, meals and pay day',
+      'Emergency response plan, phone and radio procedures',
+      'Incident and injury reporting',
+      'Biomed and maintenance work orders',
+      'Initial and annual education (HealthStream, certifications)',
+      'Leadership chart, contacts and employee handbook (Pulse)',
+      'Competency checklist, evaluations and 30/60/90 explained',
+    ],
+    Orientation: [
+      'Weekly preceptor reviews with meeting log and SMART goals',
+      'Leader meets every 2 weeks for first 8 weeks',
+      'Management style, huddles, staff meetings and traditions',
+      '30 day check-in (tell HR Business Partner)',
+      '60 day check-in (tell HR Business Partner)',
+      '90 day check-in (tell HR Business Partner)',
+      'Orientation documents filed in employee file',
     ],
   },
   offboarding: {
@@ -65,10 +104,33 @@ const OB_CHECKLISTS_DEFAULT = {
   },
 };
 
+// Agency staff get a shorter list
+const OB_CHECKLIST_AGENCY = {
+  'Before first shift': [
+    'Welcome email and schedule preference form sent',
+    'Epic, badge, HealthStream and Pyxis access requested',
+    'Buddy assigned',
+  ],
+  'First shift': [
+    'Unit tour, safety equipment and emergency procedures',
+    'Chain of command / escalation',
+    'Scheduling, call off and time off process',
+    'Time clock, dress code and attendance',
+    'Incident and injury reporting',
+    'Epic workflow: admission, pain goal and reassessment, care plan',
+    'Falls, bed alarm and sitter expectations',
+    'Unit must-know sheet given',
+  ],
+};
+function obDefaults(name, type) {
+  const agency = type === 'onboarding' && !!((state.agencyDates || {})[name] || {}).isAgency;
+  return agency ? OB_CHECKLIST_AGENCY : OB_CHECKLISTS_DEFAULT[type];
+}
+
 // Get checklist for specific employee — custom if set, else defaults
 function getObChecklist(name, type) {
   const custom = ((state.onboarding[name] || state.offboarding[name] || {}).customChecklist || {})[type];
-  return custom || OB_CHECKLISTS_DEFAULT[type];
+  return custom || obDefaults(name, type);
 }
 
 // Save a custom item edit
@@ -79,12 +141,12 @@ function saveObItem(name, obType, section, idx, newText) {
   if (!store[name].customChecklist[obType]) {
     store[name].customChecklist[obType] = {};
     // Copy defaults
-    Object.entries(OB_CHECKLISTS_DEFAULT[obType]).forEach(([sec, items]) => {
+    Object.entries(obDefaults(name, obType)).forEach(([sec, items]) => {
       store[name].customChecklist[obType][sec] = [...items];
     });
   }
   if (!store[name].customChecklist[obType][section]) {
-    store[name].customChecklist[obType][section] = [...(OB_CHECKLISTS_DEFAULT[obType][section] || [])];
+    store[name].customChecklist[obType][section] = [...(obDefaults(name, obType)[section] || [])];
   }
   store[name].customChecklist[obType][section][idx] = newText;
   persistSave();
@@ -98,12 +160,12 @@ function addObItem(name, obType, section) {
   if (!store[name].customChecklist) store[name].customChecklist = {};
   if (!store[name].customChecklist[obType]) {
     store[name].customChecklist[obType] = {};
-    Object.entries(OB_CHECKLISTS_DEFAULT[obType]).forEach(([sec, items]) => {
+    Object.entries(obDefaults(name, obType)).forEach(([sec, items]) => {
       store[name].customChecklist[obType][sec] = [...items];
     });
   }
   if (!store[name].customChecklist[obType][section]) {
-    store[name].customChecklist[obType][section] = [...(OB_CHECKLISTS_DEFAULT[obType][section] || [])];
+    store[name].customChecklist[obType][section] = [...(obDefaults(name, obType)[section] || [])];
   }
   store[name].customChecklist[obType][section].push(text.trim());
   persistSave();
@@ -116,12 +178,12 @@ function deleteObItem(name, obType, section, idx) {
   if (!store[name].customChecklist) store[name].customChecklist = {};
   if (!store[name].customChecklist[obType]) {
     store[name].customChecklist[obType] = {};
-    Object.entries(OB_CHECKLISTS_DEFAULT[obType]).forEach(([sec, items]) => {
+    Object.entries(obDefaults(name, obType)).forEach(([sec, items]) => {
       store[name].customChecklist[obType][sec] = [...items];
     });
   }
   if (!store[name].customChecklist[obType][section]) {
-    store[name].customChecklist[obType][section] = [...(OB_CHECKLISTS_DEFAULT[obType][section] || [])];
+    store[name].customChecklist[obType][section] = [...(obDefaults(name, obType)[section] || [])];
   }
   store[name].customChecklist[obType][section].splice(idx, 1);
   // Remove the done entry too
@@ -238,6 +300,7 @@ function saveObEntry() {
   if (!store[name]) entry.done = {};
   store[name] = Object.assign(store[name] || { done:{} }, entry);
   persistSave(); closeObModal(); renderOnboarding();
+  if (!isOff && !document.getElementById('ob-edit-name').value && window.ccWelcome) ccWelcome.open(name);
 }
 
 function toggleObCheck(name, type, section, key) {
@@ -324,7 +387,7 @@ function renderOnboarding() {
           <div style="font-size:11px;color:var(--text3);">${doneCount}/${totalItems}</div>
         </div>
         <button onclick="openObModal('${name.replace(/'/g,"\\'")}','${type}')" style="font-size:11px;padding:3px 8px;background:rgba(255,255,255,0.07);border:1px solid var(--border);border-radius:4px;color:var(--text2);cursor:pointer;">✎</button>
-        ${!isOff && state.orientation && state.orientation[name.replace(/'/g,"\\'")] ? `<button onclick="switchTab('orientation');setTimeout(()=>renderOrientationDetail('${name.replace(/'/g,"\\'")}'),100)" style="font-size:11px;padding:3px 8px;background:rgba(46,125,209,0.12);border:1px solid rgba(46,125,209,0.35);border-radius:4px;color:var(--accent2);cursor:pointer;" title="View orientation tracker">🎓</button>` : ''}
+        ${!isOff && state.orientation && state.orientation[name.replace(/'/g,"\\'")] ? `<button onclick="switchTabFromDD(document.querySelector('[data-panel=orientation]'),'ng-people');setTimeout(()=>renderOrientationDetail('${name.replace(/'/g,"\\'")}'),100)" style="font-size:11px;padding:3px 8px;background:rgba(46,125,209,0.12);border:1px solid rgba(46,125,209,0.35);border-radius:4px;color:var(--accent2);cursor:pointer;" title="View orientation tracker">🎓</button>` : ''}
         <button onclick="deleteObEntry('${name.replace(/'/g,"\\'")}','${type}')" style="font-size:11px;padding:3px 8px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:4px;color:var(--red2);cursor:pointer;">✕</button>
       </div>
       <div style="display:flex;gap:16px;padding:14px 16px;flex-wrap:wrap;">${sections}</div>

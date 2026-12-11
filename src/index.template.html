@@ -2863,6 +2863,7 @@
         <button onclick="syncOnboardingToOrientation()" style="font-size:12px;padding:5px 14px;background:rgba(46,125,209,0.15);border:1px solid rgba(46,125,209,0.4);border-radius:5px;color:var(--accent2);cursor:pointer;" title="Copy all current onboarding staff into the Orientation tracker">🎓 Sync to Orientation</button>
       </div>
     </div>
+    <div id="welcome-root"></div>
     <div id="ob-list" style="display:flex;flex-direction:column;gap:12px;"></div>
   </div>
 </div>
@@ -3813,6 +3814,8 @@
       <div class="section-sub">Bi-weekly work pattern for each employee · Locked into schedule generation</div>
     </div>
   </div>
+
+  <div id="prefforms-root"></div>
 
   <!-- Staffing targets editor -->
   <div class="card" style="margin-bottom:14px;">
@@ -6071,6 +6074,12 @@ window.fsm_showToast          = fsm_showToast;
 </script>
 <script>
 @@include js/102-workday-spend.js@@
+</script>
+<script>
+@@include js/103-pref-forms.js@@
+</script>
+<script>
+@@include js/104-welcome.js@@
 </script>
 </body>
 </html>

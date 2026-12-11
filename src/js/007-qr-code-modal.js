@@ -175,6 +175,9 @@ function addEmployee() {
     };
   }
   // ─────────────────────────────────────────────────────────────
+  if (!state.onboarding) state.onboarding = {};
+  if (!state.onboarding[name]) state.onboarding[name] = { role: job, startDate: state.orientation[name].startDate, buddy: '', notes: '', done: {} };
+  window._welcomePending = name;
 
   persistSave();
   updateBackupSummary();

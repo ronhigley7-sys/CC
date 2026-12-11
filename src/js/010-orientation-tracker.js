@@ -183,6 +183,13 @@ function saveOrientee() {
 
   // ── Auto-add to Directory if not already there ──────────────
   const alreadyInDir = MASTER_STAFF.some(s => s.name.toLowerCase() === name.toLowerCase());
+  const isNewHire = !alreadyInDir || window._welcomePending === name;
+  if (isNewHire) {
+    window._welcomePending = '';
+    if (!state.onboarding) state.onboarding = {};
+    const ob = state.onboarding[name] = state.onboarding[name] || { role: roleVal === 'Agency RN' ? 'RN' : roleVal, notes: '', done: {} };
+    ob.startDate = od.startDate; ob.buddy = buddy;
+  }
   if (!alreadyInDir) {
     const dirRole = roleVal === 'Agency RN' ? 'RN' : roleVal; // map Agency RN → RN for directory
     if (!state.customStaff) state.customStaff = [];
@@ -198,6 +205,7 @@ function saveOrientee() {
   renderDirectory();
   renderOrientationList();
   renderOrientationDetail(name);
+  if (isNewHire && window.ccWelcome) ccWelcome.open(name);
 }
 
 function deleteOrientee(name) {
