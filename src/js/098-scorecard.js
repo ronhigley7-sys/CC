@@ -225,7 +225,10 @@
     var attNew = attAll.filter(function (e) { return e.date >= from; });
     var bcmaLine = (s.job === 'RN' || s.job === 'LPN') && m.bcma.pct !== null ? '<li><b>BCMA scanning ' + m.bcma.pct + '% (' + m.bcma.pass + ' of ' + m.bcma.n + ')</b> vs 95% goal' + (m.bcma.pct <= 95 ? ' — ' + (m.bcma.n - m.bcma.pass) + ' unscanned' : '') + '</li>' : '';
     var painLine = m.painMonthly ? '<li><b>Pain reassessment ' + Math.round(m.painMonthly.pass / m.painMonthly.n * 100) + '% (' + m.painMonthly.pass + ' of ' + m.painMonthly.n + ')</b></li>' : '';
-    var missHtml = (m.bcma.pct !== null && m.bcma.pct <= 95 ? bcmaLine : '') + (m.painMonthly && m.painMonthly.pass / m.painMonthly.n < 0.8 ? painLine : '') +
+    var auditMiss = window.ccAudit ? window.ccAudit.missesFor(name, from) : [];
+    var auditHtml = auditMiss.length ? '<li><b>Chart / pain / behavioral audit misses (' + auditMiss.length + '):</b><ul>' + auditMiss.slice(0, 10).map(function (x) {
+      return '<li>' + esc(fmt(x.date)) + ' — ' + esc(x.type) + ' audit: ' + x.items.map(esc).join(', ') + '</li>'; }).join('') + '</ul></li>' : '';
+    var missHtml = auditHtml + (m.bcma.pct !== null && m.bcma.pct <= 95 ? bcmaLine : '') + (m.painMonthly && m.painMonthly.pass / m.painMonthly.n < 0.8 ? painLine : '') +
       (rMiss.length ? '<li><b>Fall / HAPI rounds missed (' + rMiss.length + ' of ' + rl.length + '):</b><ul>' + rMiss.slice(0, 10).map(function (x) {
         return '<li>' + esc(fmt(x.date)) + ' — ' + kn(x.kind) + ' round' + (x.missed.length ? ': ' + x.missed.map(esc).join(', ') : ' not compliant') + '</li>'; }).join('') +
         (rMiss.length > 10 ? '<li>+ ' + (rMiss.length - 10) + ' more</li>' : '') + '</ul>' + (topItems.length ? '<div>Most-missed items: ' + topItems.join(' · ') + '</div>' : '') + '</li>' : '') +

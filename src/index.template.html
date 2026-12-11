@@ -128,6 +128,7 @@
       <div class="nav-sep-label">Metrics</div>
       <div class="nav-dropdown-item" data-panel="quality"   onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">📊</span>Quality</div>
       <div class="nav-dropdown-item" data-panel="scorecard" onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">🎯</span>Accountability Scorecard</div>
+      <div class="nav-dropdown-item" data-panel="auditcomp" onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">📋</span>Audit Compliance</div>
       <div class="nav-dropdown-item" data-panel="stroke"    onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">🧠</span>Stroke KPI</div>
       <div class="nav-dropdown-item" data-panel="platoweekly" onclick="switchTabFromDD(this,'ng-quality');setTimeout(initPlatoWeekly,60)"><span class="di-icon">📋</span>PLATO Weekly</div>
       <div class="nav-dropdown-item" data-panel="variance"  onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">⚠️</span>Variance</div>
@@ -4115,6 +4116,11 @@
   <div id="scorecard-root"></div>
 </div>
 
+<!-- ══════════════ AUDIT COMPLIANCE TAB ══════════════ -->
+<div class="tab-panel" id="panel-auditcomp" style="display:none;">
+  <div id="auditcomp-root"></div>
+</div>
+
 <!-- ══════════════ QUALITY METRICS TAB ══════════════ -->
 <div class="tab-panel" id="panel-quality" style="display:none;">
   <div class="section-header">
@@ -6050,6 +6056,9 @@ window.fsm_showToast          = fsm_showToast;
 </script>
 <script>
 @@include js/098-scorecard.js@@
+</script>
+<script>
+@@include js/099-audit-compliance.js@@
 </script>
 </body>
 </html>
