@@ -7628,27 +7628,18 @@ const CA_EVE_13HR = '1430-0300';
 const CA_12HR_SHIFTS = ['0630-1830','1830-0630'];
 
 function fteShiftsPerCycle(fte, role) {
-  // role-aware shift counts per 2-week cycle
-  const f = parseFloat(fte) || 1;
-  if (role === 'CA') {
-    // CA shifts per 2-week cycle (mix of 8h and 12h)
-    // .9 FTE = 80h/2wk = 4 shifts/wk (2x12h + 2x8h) = 16 shifts/cycle
-    // .5 FTE = every other weekend = ~2 shifts/wk avg = 10 shifts/cycle
-    if (f >= 0.9) return 16;  // 80h/2wk target
-    if (f >= 0.8) return 14;
-    if (f >= 0.6) return 12;
-    if (f >= 0.5) return 10;  // ~40h/2wk (every other weekend + some days)
-    if (f >= 0.25) return 6;
-    return Math.round(f * 16);
-  }
-  // RN / LPN (12h shifts)
-  if (f >= 1)    return 10;
-  if (f >= 0.9)  return 9;
-  if (f >= 0.8)  return 8;
-  if (f >= 0.6)  return 6;
-  if (f >= 0.5)  return 5;
-  if (f >= 0.25) return 3;
-  return Math.round(f * 10);
+  // Shifts per 2-week pay period (1.0 FTE = 80h). CA counted as 8h shifts, RN/LPN as 12h (three a week at most).
+  const f = parseFloat(fte) || 0.9;
+  if (role === 'CA') return f >= 0.9 ? 10 : f * 10; // a 0.9 CA works 80h (unit rule)
+  return Math.max(1, Math.min(6, Math.round(f * 80 / 12)));
+}
+
+// Most hours a person may be scheduled per week and per 2-week pay period
+function schedLimits(name, role) {
+  if ((state.emp48hr || {})[name]) return { week: 48, period: 96 };
+  const fte = (state.empFTE || {})[name];
+  if (role === 'CA') return { week: 40, period: Math.round(fteShiftsPerCycle(fte, 'CA') * 8) };
+  return { week: 36, period: fteShiftsPerCycle(fte, role) * 12 };
 }
 
 let _schedRoleFilter = 'ALL';
@@ -10017,37 +10008,15 @@ function _generateScheduleInner() {
    const cas  = MASTER_STAFF.filter(s => s.job === 'CA'  && !skipSet.has(s.name));
     const all  = [...rns, ...lpns, ...cas];
   // Clear stale schedule suggestions if app version changed
-  if (state._scheduleVersion !== '4wk-v4') {
+  if (state._scheduleVersion !== '4wk-v5') {
     state._scheduleSuggestions = {};
     state._scheduleStart = '';
   }
-  state._scheduleVersion = '4wk-v4';
-
-  const worked = {};
-  const workedByWeek = {}; // { name: { 0:count, 1:count, 2:count, 3:count } } — per week-of-schedule
-  all.forEach(s => {
-    worked[s.name] = 0;
-    workedByWeek[s.name] = { 0:0, 1:0, 2:0, 3:0 };
-  });
-
-  // Max shifts per week per person
-  function maxShiftsPerWeek(name, role) {
-    if (role === 'RN' || role === 'LPN') {
-      return state.emp48hr[name] ? 4 : 3; // 48hr contract = 4 shifts/wk
-    }
-    return 5; // CA max shifts per week (5×8h or 2×12h+2×8h)
-  }
+  state._scheduleVersion = '4wk-v5';
 
   // Which week-of-schedule (0–3) does this date fall in?
   function schedWeekOf(dt) {
     return Math.floor((dt - start) / (7 * 24 * 3600 * 1000));
-  }
-
-  // Target shifts per person over 28 days (2 bi-weekly pay cycles = 4 weeks)
-  // fteShiftsPerCycle returns shifts per 14-day cycle, so ×2 for 28 days
-  function getTarget(name, role) {
-    const fte = state.empFTE[name];
-    return fteShiftsPerCycle(fte, role||'RN') * 2; // exact target for 4 weeks (2 bi-weekly cycles)
   }
 
   // Hours per shift per role (for tracking total hours)
@@ -10085,6 +10054,7 @@ function _generateScheduleInner() {
     const fte  = parseFloat(state.empFTE[name]) || 1;
     const role = (MASTER_STAFF.find(s=>s.name===name)||{}).job || 'RN';
     const pref = state.empWeekend[name] || '';
+    if (pref === 'NONE') return false; // Monday to Friday only
 
     // .9 FTE (all roles) and .5 FTE MUST work every other weekend
     if (fte >= 0.9 || (fte >= 0.5 && fte < 0.6)) {
@@ -10133,7 +10103,8 @@ function _generateScheduleInner() {
     const dateKey = dt.toISOString().split('T')[0];
 
     // Effective end = extensionEnd if set, else contractEnd
-    const effectiveEnd = ag.extensionEnd || ag.contractEnd;
+    const ext = parseDate(ag.extensionEnd);
+    const effectiveEnd = ext && ext.getFullYear() < 2100 ? ag.extensionEnd : ag.contractEnd;
 
     if (ag.contractStart) {
       const start = parseDate(ag.contractStart);
@@ -10207,210 +10178,156 @@ function _generateScheduleInner() {
     });
   }
 
+  // ── Fill the schedule. Nobody goes past their hours; a short shift stays short and is listed. ──
   const suggestions = {};
-  const RN_CAP = 6, LPN_CAP = 2, CA_CAP = 4; // real unit capacity per shift — never exceeded even by locked/set schedules
-  const scheduleConflicts = []; // { dateKey, shiftGrp, role, name } — locked staff bumped because the shift was already at capacity
+  const RN_CAP = 6, LPN_CAP = 2, CA_CAP = 4; // per shift
+  const scheduleConflicts = []; // set-schedule staff bumped because the shift was already full
 
-
-  // Ensure empVacation data is safe
   Object.keys(state.empVacation || {}).forEach(n => {
-    if (!Array.isArray(state.empVacation[n])) {
-      delete state.empVacation[n];
-    }
+    if (!Array.isArray(state.empVacation[n])) delete state.empVacation[n];
   });
 
-  for (let d = 0; d < DAYS; d++) {
-    const dt = new Date(start); dt.setDate(start.getDate()+d);
-    const dateKey  = dt.toISOString().split('T')[0];
-    const weekend  = isWeekend(dt);
-    const isBridge = [0,1,5,6].includes(dt.getDay());
-    const schedWeek = schedWeekOf(dt); // 0–3
+  const dates = Array.from({ length: DAYS }, (_, d) => {
+    const dt = new Date(start); dt.setDate(start.getDate() + d);
+    return { dt, key: dt.toISOString().split('T')[0] };
+  });
+  const CA_KEYS = ['CA_D','CA_E','CA_E13','CA_N','CA_D12','CA_N12'];
+  dates.forEach(({ key }) => {
+    ['DAY','NIGHT'].forEach(sk => suggestions[`${key}|${sk}`] = { RN: [], LPN: [] });
+    CA_KEYS.forEach(sk => suggestions[`${key}|${sk}`] = { CA: [] });
+  });
 
-    function underWeeklyCap(name, role) {
-      return (workedByWeek[name]?.[schedWeek] || 0) < maxShiftsPerWeek(name, role);
+  const person = {};
+  all.forEach(s => person[s.name] = { job: s.job, lim: schedLimits(s.name, s.job), wk: [0,0,0,0], per: [0,0], total: 0, day: {} });
+  const isNightKey = sk => sk === 'NIGHT' || sk === 'CA_N' || sk === 'CA_N12';
+  const orienting = (name, dateKey) => {
+    if (!(state.empOrientation || {})[name]) return false;
+    const od = (state.orientation || {})[name];
+    return !!(od && !od.offDate && od.targetDate && dateKey <= od.targetDate);
+  };
+
+  function place(name, i, sk) {
+    const p = person[name], h = shiftHours(p.job, sk);
+    suggestions[`${dates[i].key}|${sk}`][p.job].push(name);
+    p.wk[schedWeekOf(dates[i].dt)] += h;
+    p.per[i < 14 ? 0 : 1] += h;
+    p.total += h;
+    p.day[i] = sk;
+  }
+
+  // 1. Set schedules and agency blocks go in first, so their hours count before anything is filled
+  dates.forEach(({ key }, i) => {
+    ['DAY','NIGHT', ...CA_KEYS].forEach(sk => {
+      const locked = [...(lockedAssignments[`${key}|${sk}`] || [])].filter(n => person[n])
+        .sort((a, b) => person[a].total - person[b].total);
+      locked.forEach(name => {
+        const job = person[name].job;
+        if ((job === 'CA') !== sk.startsWith('CA_') || person[name].day[i]) return;
+        const cap = job === 'RN' ? RN_CAP : job === 'LPN' ? LPN_CAP : CA_CAP;
+        if (suggestions[`${key}|${sk}`][job].length >= cap) scheduleConflicts.push({ dateKey: key, shiftGrp: sk, role: job, name });
+        else place(name, i, sk);
+      });
+    });
+  });
+
+  // 2. Who could take each shift, from preferences, weekends, time off and contract dates
+  const WANT = { DAY:'DAY', NIGHT:'NIGHT', CA_D:'DAY', CA_E:'EVE', CA_N:'NIGHT', CA_D12:'DAY', CA_N12:'NIGHT' };
+  function allowed(s, i, sk) {
+    const { dt, key } = dates[i];
+    const sh = state.empShifts[s.name];
+    if (sh && sh !== WANT[sk] && sh !== 'BOTH') return false;
+    if (isWeekend(dt) && shouldWorkWeekend(s.name, dt) === false) return false;
+    if (isOnVacation(s.name, key) || isOutsideAgencyWindow(s.name, dt)) return false;
+    if (s.job === 'CA') {
+      const long = sk === 'CA_D12' || sk === 'CA_N12';
+      if (long !== (state.empCAHours[s.name] === '12')) return false; // 12s only for staff marked 12 hour
     }
-    function addWorked(name, role) {
-      worked[name] = (worked[name]||0) + 1;
-      if (workedByWeek[name]) workedByWeek[name][schedWeek] = (workedByWeek[name][schedWeek]||0) + 1;
-    }
+    return true;
+  }
+  function roomFor(name, i, sk) {
+    const p = person[name], h = shiftHours(p.job, sk);
+    if (p.day[i]) return false; // one shift a day
+    if (p.wk[schedWeekOf(dates[i].dt)] + h > p.lim.week) return false;
+    if (p.per[i < 14 ? 0 : 1] + h > p.lim.period) return false;
+    // rest: only nights may follow a night
+    if (!isNightKey(sk) && p.day[i-1] && isNightKey(p.day[i-1])) return false;
+    if (isNightKey(sk) && p.day[i+1] && !isNightKey(p.day[i+1])) return false;
+    return true;
+  }
 
-    ['DAY','NIGHT'].forEach(shiftGrp => {
-      const key = `${dateKey}|${shiftGrp}`;
-      let lockedRN  = lockedAssignments[key] ? [...lockedAssignments[key]].filter(n => rns.some(r=>r.name===n)) : [];
-      let lockedLPN = lockedAssignments[key] ? [...lockedAssignments[key]].filter(n => lpns.some(r=>r.name===n)) : [];
-
-      // Never exceed real unit capacity, even when Set Schedules collide — bump the least-worked-so-far
-      // and surface the rest as a conflict to resolve rather than silently over-scheduling the shift.
-      if (lockedRN.length > RN_CAP) {
-        lockedRN.sort((a,b) => (worked[a]||0) - (worked[b]||0));
-        lockedRN.slice(RN_CAP).forEach(n => scheduleConflicts.push({ dateKey, shiftGrp, role:'RN', name:n }));
-        lockedRN = lockedRN.slice(0, RN_CAP);
-      }
-      if (lockedLPN.length > LPN_CAP) {
-        lockedLPN.sort((a,b) => (worked[a]||0) - (worked[b]||0));
-        lockedLPN.slice(LPN_CAP).forEach(n => scheduleConflicts.push({ dateKey, shiftGrp, role:'LPN', name:n }));
-        lockedLPN = lockedLPN.slice(0, LPN_CAP);
-      }
-
-      const eligLPN = lpns.filter(s => {
-        const sh = state.empShifts[s.name];
-        if (sh && sh !== shiftGrp && sh !== 'BOTH') return false;
-        if (weekend && shouldWorkWeekend(s.name, dt) === false) return false;
-        if (isOnVacation(s.name, dateKey)) return false;
-        if (isOutsideAgencyWindow(s.name, dt)) return false;
-        return true;
-      }).sort((a,b) => worked[a.name] - worked[b.name]);
-
-      const pickedLPN = [...lockedLPN];
-      lockedLPN.forEach(n => addWorked(n, 'LPN'));
-      for (const s of eligLPN) {
-        if (pickedLPN.length >= 1) break;
-        if (!pickedLPN.includes(s.name) && worked[s.name] < getTarget(s.name, s.job) && underWeeklyCap(s.name, s.job)) {
-          pickedLPN.push(s.name); addWorked(s.name, s.job);
-        }
-      }
-
-      const rnNormalTarget = pickedLPN.length > 0 ? 5 : 6;
-      const eligRN = rns.filter(s => {
-        const sh = state.empShifts[s.name];
-        if (sh && sh !== shiftGrp && sh !== 'BOTH') return false;
-        if (weekend && shouldWorkWeekend(s.name, dt) === false) return false;
-        if (isOnVacation(s.name, dateKey)) return false;
-        if (isOutsideAgencyWindow(s.name, dt)) return false;
-        return true;
-      }).sort((a,b) => worked[a.name] - worked[b.name]);
-
-      const pickedRN = [...lockedRN];
-      lockedRN.forEach(n => addWorked(n, 'RN'));
-
-      // First pass: fill to normal target — respect both FTE total AND weekly cap
-      for (const s of eligRN) {
-        if (pickedRN.length >= rnNormalTarget) break;
-        if (!pickedRN.includes(s.name) && worked[s.name] < getTarget(s.name, s.job) && underWeeklyCap(s.name, s.job)) {
-          pickedRN.push(s.name); addWorked(s.name, s.job);
-        }
-      }
-      // Second pass: ensure minimum 5 even if over FTE target (but still respect weekly cap)
-      for (const s of eligRN) {
-        if (pickedRN.length >= Math.min(rnNormalTarget, 5)) break;
-        if (!pickedRN.includes(s.name) && underWeeklyCap(s.name, s.job)) {
-          pickedRN.push(s.name); addWorked(s.name, s.job);
-        }
-      }
-      // Bridge day: top up toward capacity (not past it) — still respect weekly cap
-      if (isBridge) {
-        for (const s of eligRN) {
-          if (pickedRN.length >= RN_CAP) break;
-          if (!pickedRN.includes(s.name) && worked[s.name] < getTarget(s.name, s.job) && underWeeklyCap(s.name, s.job)) {
-            pickedRN.push(s.name); addWorked(s.name, s.job);
-          }
-        }
-      }
-
-      suggestions[key] = { RN: pickedRN, LPN: pickedLPN };
+  const BLOCKS = [
+    { id: 'DAY',   keys: ['DAY'],              roles: ['LPN','RN'], target: RN_CAP },
+    { id: 'NIGHT', keys: ['NIGHT'],            roles: ['LPN','RN'], target: RN_CAP },
+    { id: 'CA_D',  keys: ['CA_D','CA_D12'],    roles: ['CA'],       target: CA_CAP },
+    { id: 'CA_E',  keys: ['CA_E','CA_E13'],    roles: ['CA'],       target: CA_CAP },
+    { id: 'CA_N',  keys: ['CA_N','CA_N12'],    roles: ['CA'],       target: CA_CAP },
+  ];
+  const slots = [];
+  dates.forEach((d, i) => BLOCKS.forEach(b => {
+    const cands = [];
+    b.keys.filter(sk => sk !== 'CA_E13').forEach(sk => { // 13h evenings are only set by hand
+      all.forEach(s => { if (b.roles.includes(s.job) && allowed(s, i, sk)) cands.push({ name: s.name, sk }); });
     });
+    slots.push({ i, b, cands });
+  }));
+  const onSlot = sl => sl.b.keys.reduce((out, sk) => {
+    const x = suggestions[`${dates[sl.i].key}|${sk}`];
+    return out.concat(sl.b.roles.reduce((a, r) => a.concat(x[r] || []), []));
+  }, []).filter(n => !orienting(n, dates[sl.i].key));
+  const used = (name, i) => person[name].per[i < 14 ? 0 : 1] / person[name].lim.period;
 
-    ['CA_D','CA_E','CA_E13','CA_N','CA_D12','CA_N12'].forEach(shiftGrp => {
-      const key = `${dateKey}|${shiftGrp}`;
-      const desigMap = { CA_D:'DAY', CA_E:'EVE', CA_E13:'EVE', CA_N:'NIGHT', CA_D12:'DAY', CA_N12:'NIGHT' };
-      const desig    = desigMap[shiftGrp];
-      let lockedCA = lockedAssignments[key] ? [...lockedAssignments[key]].filter(n => cas.some(r=>r.name===n)) : [];
-      if (lockedCA.length > CA_CAP) {
-        lockedCA.sort((a,b) => (worked[a]||0) - (worked[b]||0));
-        lockedCA.slice(CA_CAP).forEach(n => scheduleConflicts.push({ dateKey, shiftGrp, role:'CA', name:n }));
-        lockedCA = lockedCA.slice(0, CA_CAP);
-      }
+  // 3. Always add to the emptiest shift next, so any shortage is spread across the 4 weeks
+  for (;;) {
+    let best = null;
+    slots.forEach(sl => {
+      const on = onSlot(sl);
+      if (on.length >= sl.b.target) return;
+      const fill = on.length / sl.b.target;
+      if (best && fill > best.fill) return;
+      const hasLPN = on.some(n => person[n].job === 'LPN');
+      const free = sl.cands.filter(c => !orienting(c.name, dates[sl.i].key) && !(person[c.name].job === 'LPN' && hasLPN) && roomFor(c.name, sl.i, c.sk));
+      if (!free.length) return;
+      if (!best || fill < best.fill || free.length < best.free.length) best = { sl, fill, free, hasLPN };
+    });
+    if (!best) break;
+    const i = best.sl.i, w = schedWeekOf(dates[i].dt);
+    const rank = c => [best.hasLPN || person[c.name].job !== 'LPN' ? 1 : 0, used(c.name, i), person[c.name].wk[w], person[c.name].total];
+    best.free.sort((x, y) => {
+      const a = rank(x), b = rank(y);
+      for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return a[k] - b[k];
+      return x.name.localeCompare(y.name);
+    });
+    place(best.free[0].name, i, best.free[0].sk);
+  }
 
-      const eligCA = cas.filter(s => {
-        const sh    = state.empShifts[s.name];
-        const hours = state.empCAHours[s.name] || '';
-        if (sh && sh !== desig && sh !== 'BOTH') return false;
-        if (weekend && shouldWorkWeekend(s.name, dt) === false) return false;
-        if (isOnVacation(s.name, dateKey)) return false;
-        if (isOutsideAgencyWindow(s.name, dt)) return false;
-        const is12hrShift = shiftGrp === 'CA_D12' || shiftGrp === 'CA_N12';
-        if (hours === '8'  &&  is12hrShift) return false;
-        if (hours === '12' && !is12hrShift) return false;
-        return true;
-      }).sort((a,b) => worked[a.name] - worked[b.name]);
-
-      const pickedCA = [...lockedCA];
-      lockedCA.forEach(n => addWorked(n, 'CA'));
-      for (const s of eligCA) {
-        if (pickedCA.length >= 4) break;
-        if (!pickedCA.includes(s.name) && worked[s.name] < getTarget(s.name, s.job) && underWeeklyCap(s.name, s.job)) {
-          pickedCA.push(s.name); addWorked(s.name, s.job);
-        }
-      }
-      for (const s of eligCA) {
-        if (pickedCA.length >= 4) break;
-        if (!pickedCA.includes(s.name) && underWeeklyCap(s.name, s.job)) pickedCA.push(s.name);
-      }
-      // Bridge day: top up toward capacity (not past it) — still respect weekly cap
-      if (isBridge) {
-        for (const s of eligCA) {
-          if (pickedCA.length >= CA_CAP) break;
-          if (!pickedCA.includes(s.name) && worked[s.name] < getTarget(s.name, s.job) && underWeeklyCap(s.name, s.job)) {
-            pickedCA.push(s.name); addWorked(s.name, s.job);
-          }
-        }
-      }
-      suggestions[key] = { CA: pickedCA };
+  // 4. Orientees get their hours too, but never count toward the numbers above
+  for (let more = true; more;) {
+    more = false;
+    all.forEach(s => {
+      const open = slots.filter(sl => orienting(s.name, dates[sl.i].key))
+        .flatMap(sl => sl.cands.filter(c => c.name === s.name && roomFor(s.name, sl.i, c.sk)).map(c => ({ i: sl.i, sk: c.sk, n: onSlot(sl).length })));
+      if (!open.length) return;
+      const w = x => person[s.name].wk[schedWeekOf(dates[x.i].dt)];
+      open.sort((a, b) => w(a) - w(b) || a.n - b.n || a.i - b.i);
+      place(s.name, open[0].i, open[0].sk);
+      more = true;
     });
   }
 
-  // ── Rebalance pass: guarantee at least RN_MIN (5) RNs on every Day/Night shift wherever real capacity allows ──
-  // The day-by-day fill above can legitimately leave a day short if earlier days already used up people's
-  // weekly shift allowance; this second pass looks across the whole 4 weeks for anyone who still has room,
-  // rather than only whoever happened to be left over on that specific day.
-  const RN_MIN = 5;
-  const understaffedRNShifts = [];
-  for (let d = 0; d < DAYS; d++) {
-    const dt = new Date(start); dt.setDate(start.getDate()+d);
-    const dateKey = dt.toISOString().split('T')[0];
-    const schedWeek = schedWeekOf(dt);
+  const understaffedShifts = slots.map(sl => ({ dateKey: dates[sl.i].key, shiftGrp: sl.b.id, count: onSlot(sl).length, target: sl.b.target }))
+    .filter(u => u.count < u.target);
+  // Set schedules can ask for more than someone's hours; keep them, but say so
+  const overHours = Object.keys(person).filter(n => {
+    const p = person[n];
+    return p.wk.some(h => h > p.lim.week) || p.per.some(h => h > p.lim.period);
+  }).map(n => ({ name: n, hours: person[n].total, limit: person[n].lim.period * 2 }));
 
-    ['DAY','NIGHT'].forEach(shiftGrp => {
-      const key = `${dateKey}|${shiftGrp}`;
-      const sug = suggestions[key];
-      if (!sug) return;
-
-      if (sug.RN.length < RN_MIN) {
-        // Who's already working ANY RN shift this date (don't double-book the same person same day)
-        const already = new Set();
-        ['DAY','NIGHT'].forEach(sg => (suggestions[`${dateKey}|${sg}`]?.RN || []).forEach(n => already.add(n)));
-
-        const candidates = rns.filter(s => {
-          if (already.has(s.name)) return false;
-          const sh = state.empShifts[s.name];
-          if (sh && sh !== shiftGrp && sh !== 'BOTH') return false;
-          if (isOnVacation(s.name, dateKey)) return false;
-          if (isOutsideAgencyWindow(s.name, dt)) return false;
-          if ((workedByWeek[s.name]?.[schedWeek] || 0) >= maxShiftsPerWeek(s.name, 'RN')) return false;
-          return true;
-        }).sort((a,b) => (worked[a.name]||0) - (worked[b.name]||0));
-
-        for (const s of candidates) {
-          if (sug.RN.length >= RN_MIN) break;
-          sug.RN.push(s.name);
-          worked[s.name] = (worked[s.name]||0) + 1;
-          if (workedByWeek[s.name]) workedByWeek[s.name][schedWeek] = (workedByWeek[s.name][schedWeek]||0) + 1;
-        }
-      }
-
-      if (sug.RN.length < RN_MIN) {
-        understaffedRNShifts.push({ dateKey, shiftGrp, count: sug.RN.length });
-      }
-    });
-  }
-  if (understaffedRNShifts.length) {
-    console.warn(`[Schedule] ${understaffedRNShifts.length} RN shift(s) still under the 5-RN floor after rebalancing — not enough RNs with unused weekly capacity that day:`, understaffedRNShifts);
-  }
   state._scheduleSuggestions = suggestions;
   state._scheduleStart = startEl.value;
-  state._scheduleVersion = '4wk-v4';
+  state._scheduleVersion = '4wk-v5';
   state._scheduleConflicts = scheduleConflicts;
-  state._scheduleUnderstaffed = understaffedRNShifts;
+  state._scheduleUnderstaffed = understaffedShifts;
+  state._scheduleOverHours = overHours;
   persistSave();
 
   const totalPlacements = Object.values(suggestions).reduce((t,s)=>t+(s.RN||[]).length+(s.LPN||[]).length+(s.CA||[]).length, 0);
@@ -10589,28 +10506,8 @@ function renderSchedule() {
           });
         });
 
-        // Hours target over 4 weeks
-        // RN/LPN: standard is 36h/wk (3x12h); 48hr-box staff target 48h/wk (4x12h) — not FTE-driven
-        // CA: mix of 8h/12h shifts — estimate avg shift length from set schedule, scaled by FTE-based shift count
-        const fte = parseFloat(state.empFTE[s.name]) || 1;
-        const caAvgHrs = grp.role === 'CA' ? (() => {
-          const ss = state.empSetSchedule[s.name];
-          if (ss) {
-            const allDays = [...Object.values(ss.weekA||{}), ...Object.values(ss.weekB||{})];
-            const hrs12 = allDays.filter(v=>v==='CA_D12'||v==='CA_N12').length;
-            const hrs8  = allDays.length - hrs12;
-            const total = allDays.length;
-            return total > 0 ? (hrs12*12 + hrs8*8) / total : 8;
-          }
-          return 8;
-        })() : 12;
-        let targetHours;
-        if (grp.role === 'RN' || grp.role === 'LPN') {
-          targetHours = (is48 ? 48 : 36) * 4; // 4-week target: 144h standard, 192h if 48hr box checked
-        } else {
-          const targetShifts = fteShiftsPerCycle(fte, 'CA') * 2; // 2 bi-weekly cycles = 4 weeks
-          targetHours = Math.round(targetShifts * caAvgHrs);
-        }
+        // Hours target over 4 weeks: same limits the generator uses
+        const targetHours = schedLimits(s.name, grp.role).period * 2; // 4 weeks
         const hoursColor  = scheduledHours > targetHours ? 'var(--amber2)' :
                             scheduledHours >= targetHours ? 'var(--green2)' : 'var(--red2)';
         const hoursLabel  = fteLbl
@@ -10733,15 +10630,21 @@ function renderSchedule() {
       </div>
     </div>` : '';
 
-  const understaffed = state._scheduleUnderstaffed || [];
-  const understaffedBanner = understaffed.length ? `
-    <div style="background:rgba(180,83,9,0.1);border:1px solid rgba(180,83,9,0.35);border-radius:6px;padding:10px 12px;margin-bottom:10px;">
-      <div style="font-size:11px;font-weight:700;color:var(--amber2);margin-bottom:4px;">⚠ ${understaffed.length} RN shift(s) still below the 5-RN floor</div>
-      <div style="font-size:11px;color:var(--text3);margin-bottom:6px;">Not enough RNs had unused weekly hours left on these dates to reach 5 — this reflects real capacity, not a fill bug. Consider approving overtime, adding a 48hr-contract RN, or picking up agency coverage for these shifts.</div>
-      <div style="font-size:11px;color:var(--text2);max-height:120px;overflow-y:auto;">
-        ${understaffed.map(u => `<div>${u.dateKey} · ${SHIFT_LABELS[u.shiftGrp]||u.shiftGrp} · only ${u.count} RN(s)</div>`).join('')}
+  const understaffed = (state._scheduleUnderstaffed || []).filter(u => u.target);
+  const missing = understaffed.reduce((t, u) => t + u.target - u.count, 0);
+  const BLOCK_NAMES = { DAY: 'RN/LPN days', NIGHT: 'RN/LPN nights', CA_D: 'CA days', CA_E: 'CA evenings', CA_N: 'CA nights' };
+  const overHours = state._scheduleOverHours || [];
+  const understaffedBanner = (understaffed.length ? `
+    <details style="background:rgba(180,83,9,0.1);border:1px solid rgba(180,83,9,0.35);border-radius:6px;padding:10px 12px;margin-bottom:10px;">
+      <summary style="font-size:12px;font-weight:700;color:var(--amber2);cursor:pointer;">⚠ ${understaffed.length} shift(s) short, ${missing} open spot(s)</summary>
+      <div style="font-size:11px;color:var(--text3);margin:6px 0;">Everyone available is already at their hours. Fill these with pickups, per diem or agency.</div>
+      <div style="font-size:11px;color:var(--text2);max-height:200px;overflow-y:auto;">
+        ${understaffed.map(u => `<div>${u.dateKey} · ${BLOCK_NAMES[u.shiftGrp]} · ${u.count} of ${u.target}</div>`).join('')}
       </div>
-    </div>` : '';
+    </details>` : '') + (overHours.length ? `
+    <div style="background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.35);border-radius:6px;padding:10px 12px;margin-bottom:10px;font-size:11px;">
+      <b style="color:var(--red2);">⚠ Set Schedule goes over hours:</b> ${overHours.map(o => o.name).join('; ')}
+    </div>` : '');
 
   el.innerHTML = `${conflictsBanner}${understaffedBanner}<div style="overflow-x:auto;">
     <table style="border-collapse:collapse;font-size:11px;white-space:nowrap;">
@@ -14539,6 +14442,7 @@ function renderDirectory() {
           : `<div class="shift-toggle" title="Preferred weekend rotation">
               <button class="${empWknd==='W1'?'active-day':''}" onclick="saveEmpWeekend('${safe}','W1')" title="Odd weekends (1st, 3rd…)">Odd</button>
               <button class="${empWknd==='W2'?'active-night':''}" onclick="saveEmpWeekend('${safe}','W2')" title="Even weekends (2nd, 4th…)">Even</button>
+              <button class="${empWknd==='NONE'?'active-day':''}" onclick="saveEmpWeekend('${safe}','NONE')" title="Monday to Friday only">M–F</button>
             </div>`;
 
         // 48hr button — RNs only
@@ -14973,9 +14877,14 @@ function closeQRModal() {
 function toggleStaffAgencyFields(prefix) {
   document.getElementById(prefix+'-agency-dates').style.display = document.getElementById(prefix+'-agency').checked ? 'flex' : 'none';
 }
+// Date boxes only accept YYYY-MM-DD; older records hold MM/DD/YYYY and would show blank, then be erased on save
+function isoDateValue(v) {
+  const m = String(v || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  return m ? `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2,'0')}-${m[2].padStart(2,'0')}` : v;
+}
 function loadStaffDetails(prefix, name) {
   const ag = state.agencyDates[name] || {};
-  const values = {phone:state.phones[name], email:state.emails[name], 'contract-number':ag.contractNum, hire:state.hireDates[name], birthday:state.birthdays[name], shift:state.empShifts[name], fte:state.empFTE[name], 'contract-start':ag.contractStart, 'contract-end':ag.contractEnd};
+  const values = {phone:state.phones[name], email:state.emails[name], 'contract-number':ag.contractNum, hire:state.hireDates[name], birthday:state.birthdays[name], shift:state.empShifts[name], fte:state.empFTE[name], 'contract-start':isoDateValue(ag.contractStart), 'contract-end':isoDateValue(ag.contractEnd)};
   Object.entries(values).forEach(([key,val]) => document.getElementById(prefix+'-'+key).value = val || '');
   document.getElementById(prefix+'-agency').checked = !!ag.isAgency;
   toggleStaffAgencyFields(prefix);
@@ -18596,6 +18505,7 @@ function buildSavePayload() {
     customOriMilestones: state.customOriMilestones, customOriGoals: state.customOriGoals,
     onboarding: state.onboarding, offboarding: state.offboarding,
     welcomeInfo: state.welcomeInfo || {},
+    empSkipSchedule: state.empSkipSchedule || {}, empDbl: state.empDbl || {},
     coaching: state.coaching, placements: state.placements, dates: state.dates,
     docOpps: state.docOpps || {},
     fallRoundData: state.fallRoundData || [],
@@ -29871,7 +29781,7 @@ function printSchedule() {
         });
       });
       const fte = parseFloat(state.empFTE[s.name])||1;
-      const tgt = Math.round(fteShiftsPerCycle(fte)*2*(role==='CA'?8:12));
+      const tgt = schedLimits(s.name, role).period*2;
       const cls = hrs>tgt?'hrs-ov':hrs<tgt?'hrs-un':'hrs-ok';
       html += `<span class="hrs ${cls}">${s.name.split(',')[0]}: ${hrs}h / ${tgt}h</span>`;
     });
@@ -41313,7 +41223,7 @@ var CC_SYNC_VERSION = 'sync-v2';
     ['empShifts', 'empWeekend', 'empCAHours', 'empVacation', 'empSetSchedule', 'empNotes'].forEach(function (k) { if (!state[k]) state[k] = {}; });
     if (a.shift) state.empShifts[name] = a.shift === 'ANY' ? 'BOTH' : a.shift;
     var wk = { ODD: 'W1', EVEN: 'W2', W1: 'W1', W2: 'W2', W3: 'W3', W4: 'W4' }[a.weekend];
-    if (wk) state.empWeekend[name] = wk; else if (a.weekend) delete state.empWeekend[name];
+    if (wk) state.empWeekend[name] = wk; else if (a.weekend && state.empWeekend[name] !== 'NONE') delete state.empWeekend[name]; // keep a manager's Mon–Fri rule
     if (job === 'CA' && (a.caLength === '8' || a.caLength === '12')) state.empCAHours[name] = a.caLength;
     var vac = (state.empVacation[name] || []).map(function (x) { return typeof x === 'string' ? { date: x, type: 'VAC' } : x; });
     approved.map(function (r) { return [r, r.type]; }).concat((a.blocked || []).map(function (r) { return [r, 'OTH']; })).forEach(function (p) {

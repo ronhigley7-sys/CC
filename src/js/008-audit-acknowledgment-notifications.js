@@ -2369,6 +2369,7 @@ function buildSavePayload() {
     customOriMilestones: state.customOriMilestones, customOriGoals: state.customOriGoals,
     onboarding: state.onboarding, offboarding: state.offboarding,
     welcomeInfo: state.welcomeInfo || {},
+    empSkipSchedule: state.empSkipSchedule || {}, empDbl: state.empDbl || {},
     coaching: state.coaching, placements: state.placements, dates: state.dates,
     docOpps: state.docOpps || {},
     fallRoundData: state.fallRoundData || [],

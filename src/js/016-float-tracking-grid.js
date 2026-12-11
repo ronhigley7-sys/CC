@@ -585,7 +585,7 @@ function printSchedule() {
         });
       });
       const fte = parseFloat(state.empFTE[s.name])||1;
-      const tgt = Math.round(fteShiftsPerCycle(fte)*2*(role==='CA'?8:12));
+      const tgt = schedLimits(s.name, role).period*2;
       const cls = hrs>tgt?'hrs-ov':hrs<tgt?'hrs-un':'hrs-ok';
       html += `<span class="hrs ${cls}">${s.name.split(',')[0]}: ${hrs}h / ${tgt}h</span>`;
     });

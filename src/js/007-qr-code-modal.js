@@ -109,9 +109,14 @@ function closeQRModal() {
 function toggleStaffAgencyFields(prefix) {
   document.getElementById(prefix+'-agency-dates').style.display = document.getElementById(prefix+'-agency').checked ? 'flex' : 'none';
 }
+// Date boxes only accept YYYY-MM-DD; older records hold MM/DD/YYYY and would show blank, then be erased on save
+function isoDateValue(v) {
+  const m = String(v || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  return m ? `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2,'0')}-${m[2].padStart(2,'0')}` : v;
+}
 function loadStaffDetails(prefix, name) {
   const ag = state.agencyDates[name] || {};
-  const values = {phone:state.phones[name], email:state.emails[name], 'contract-number':ag.contractNum, hire:state.hireDates[name], birthday:state.birthdays[name], shift:state.empShifts[name], fte:state.empFTE[name], 'contract-start':ag.contractStart, 'contract-end':ag.contractEnd};
+  const values = {phone:state.phones[name], email:state.emails[name], 'contract-number':ag.contractNum, hire:state.hireDates[name], birthday:state.birthdays[name], shift:state.empShifts[name], fte:state.empFTE[name], 'contract-start':isoDateValue(ag.contractStart), 'contract-end':isoDateValue(ag.contractEnd)};
   Object.entries(values).forEach(([key,val]) => document.getElementById(prefix+'-'+key).value = val || '');
   document.getElementById(prefix+'-agency').checked = !!ag.isAgency;
   toggleStaffAgencyFields(prefix);

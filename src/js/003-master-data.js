@@ -1194,27 +1194,18 @@ const CA_EVE_13HR = '1430-0300';
 const CA_12HR_SHIFTS = ['0630-1830','1830-0630'];
 
 function fteShiftsPerCycle(fte, role) {
-  // role-aware shift counts per 2-week cycle
-  const f = parseFloat(fte) || 1;
-  if (role === 'CA') {
-    // CA shifts per 2-week cycle (mix of 8h and 12h)
-    // .9 FTE = 80h/2wk = 4 shifts/wk (2x12h + 2x8h) = 16 shifts/cycle
-    // .5 FTE = every other weekend = ~2 shifts/wk avg = 10 shifts/cycle
-    if (f >= 0.9) return 16;  // 80h/2wk target
-    if (f >= 0.8) return 14;
-    if (f >= 0.6) return 12;
-    if (f >= 0.5) return 10;  // ~40h/2wk (every other weekend + some days)
-    if (f >= 0.25) return 6;
-    return Math.round(f * 16);
-  }
-  // RN / LPN (12h shifts)
-  if (f >= 1)    return 10;
-  if (f >= 0.9)  return 9;
-  if (f >= 0.8)  return 8;
-  if (f >= 0.6)  return 6;
-  if (f >= 0.5)  return 5;
-  if (f >= 0.25) return 3;
-  return Math.round(f * 10);
+  // Shifts per 2-week pay period (1.0 FTE = 80h). CA counted as 8h shifts, RN/LPN as 12h (three a week at most).
+  const f = parseFloat(fte) || 0.9;
+  if (role === 'CA') return f >= 0.9 ? 10 : f * 10; // a 0.9 CA works 80h (unit rule)
+  return Math.max(1, Math.min(6, Math.round(f * 80 / 12)));
+}
+
+// Most hours a person may be scheduled per week and per 2-week pay period
+function schedLimits(name, role) {
+  if ((state.emp48hr || {})[name]) return { week: 48, period: 96 };
+  const fte = (state.empFTE || {})[name];
+  if (role === 'CA') return { week: 40, period: Math.round(fteShiftsPerCycle(fte, 'CA') * 8) };
+  return { week: 36, period: fteShiftsPerCycle(fte, role) * 12 };
 }
 
 let _schedRoleFilter = 'ALL';

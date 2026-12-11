@@ -101,7 +101,7 @@
     ['empShifts', 'empWeekend', 'empCAHours', 'empVacation', 'empSetSchedule', 'empNotes'].forEach(function (k) { if (!state[k]) state[k] = {}; });
     if (a.shift) state.empShifts[name] = a.shift === 'ANY' ? 'BOTH' : a.shift;
     var wk = { ODD: 'W1', EVEN: 'W2', W1: 'W1', W2: 'W2', W3: 'W3', W4: 'W4' }[a.weekend];
-    if (wk) state.empWeekend[name] = wk; else if (a.weekend) delete state.empWeekend[name];
+    if (wk) state.empWeekend[name] = wk; else if (a.weekend && state.empWeekend[name] !== 'NONE') delete state.empWeekend[name]; // keep a manager's Mon–Fri rule
     if (job === 'CA' && (a.caLength === '8' || a.caLength === '12')) state.empCAHours[name] = a.caLength;
     var vac = (state.empVacation[name] || []).map(function (x) { return typeof x === 'string' ? { date: x, type: 'VAC' } : x; });
     approved.map(function (r) { return [r, r.type]; }).concat((a.blocked || []).map(function (r) { return [r, 'OTH']; })).forEach(function (p) {

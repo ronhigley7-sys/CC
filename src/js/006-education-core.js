@@ -2026,6 +2026,7 @@ function renderDirectory() {
           : `<div class="shift-toggle" title="Preferred weekend rotation">
               <button class="${empWknd==='W1'?'active-day':''}" onclick="saveEmpWeekend('${safe}','W1')" title="Odd weekends (1st, 3rd…)">Odd</button>
               <button class="${empWknd==='W2'?'active-night':''}" onclick="saveEmpWeekend('${safe}','W2')" title="Even weekends (2nd, 4th…)">Even</button>
+              <button class="${empWknd==='NONE'?'active-day':''}" onclick="saveEmpWeekend('${safe}','NONE')" title="Monday to Friday only">M–F</button>
             </div>`;
 
         // 48hr button — RNs only
