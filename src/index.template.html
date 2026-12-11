@@ -2544,6 +2544,7 @@
 <!-- ══════════════ OVERTIME TAB ══════════════ -->
 <div class="tab-panel" id="panel-overtime" style="display:none;">
   <div style="max-width:1000px;margin:0 auto;padding:16px 0;">
+    <div id="ottrend-root"></div>
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
       <div><div style="font-size:16px;font-weight:700;color:var(--white);">⏱ Overtime / Premium Pay Tracker</div>
         <div style="font-size:11px;color:var(--text3);margin-top:2px;">Track OT hours per staff per pay period · Identify patterns · Support budget conversations</div></div>
@@ -6059,6 +6060,9 @@ window.fsm_showToast          = fsm_showToast;
 </script>
 <script>
 @@include js/099-audit-compliance.js@@
+</script>
+<script>
+@@include js/100-ot-trend.js@@
 </script>
 </body>
 </html>
