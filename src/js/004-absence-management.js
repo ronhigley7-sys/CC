@@ -209,6 +209,25 @@ function renderAbsenceKPI(year, roleFilter) {
     html += '</div>';
   }
 
+  // People not in the Directory (left or not added): lost time only, no write-ups
+  if (roleFilter === 'ALL') {
+    const known = new Set(MASTER_STAFF.map(s => s.name));
+    const out = Object.keys(state.absenceLog).filter(n => !known.has(n)).map(n => {
+      const log = (state.absenceLog[n]||[]).filter(e => new Date(e.date+'T12:00:00').getFullYear() === year);
+      return { name:n, n:log.length, tardy:log.filter(e=>e.type==='tardy').length, hrs:log.filter(e=>e.type!=='tardy').reduce((a,e)=>a+(e.hours||0),0) };
+    }).filter(x => x.n).sort((a,b) => b.hrs - a.hrs || b.n - a.n);
+    if (out.length) {
+      const hrs = out.reduce((a,x)=>a+x.hrs,0), tardy = out.reduce((a,x)=>a+x.tardy,0);
+      const esc = t => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+      html += '<div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;grid-column:span 2;">';
+      html += '<div style="font-size:11px;color:var(--text3);margin-bottom:4px;">Not in Directory: lost time only, '+year+'</div>';
+      html += '<div style="font-size:20px;font-weight:700;">'+hrs+'h lost · '+tardy+' tardies</div>';
+      html += '<div style="font-size:11px;color:var(--text3);margin:2px 0 6px;">Unit total with them: '+(totalHours+hrs)+'h</div>';
+      out.forEach(x => { html += '<div style="font-size:11px;">'+esc(x.name)+' — '+x.hrs+'h, '+x.tardy+' tardies</div>'; });
+      html += '</div>';
+    }
+  }
+
   el.innerHTML = html;
 }
 

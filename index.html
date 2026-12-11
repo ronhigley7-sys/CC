@@ -3054,6 +3054,7 @@ if (new URLSearchParams(location.search).get('vf')) {
     </label>
   </div>
 
+  <div id="edufollow-root"></div>
   <div class="stats-row" id="edu-stats"></div>
   <div id="exp-report" style="display:none;"></div>
   <div id="edu-list"></div>
@@ -8173,8 +8174,16 @@ function parseIncidentDetail(rows) {
     return 'call';
   }
 
-  let currentName = null, currentDate = null, imported = 0, skipped = 0;
+  let currentName = null, currentDate = null, imported = 0, skipped = 0, inDirectory = false;
   const unmatched = new Set();
+  const outside = new Set();   // not in the Directory: kept for lost time, never flagged
+
+  // A shared last name alone is not a match: first names must agree
+  function directoryName(raw) {
+    const st = fuzzyMatchStaff(raw);
+    const first = n => String(n.split(',')[1] || '').trim().toLowerCase().slice(0, 3);
+    return st && first(st) === first(raw) ? st : null;
+  }
 
   for (let i = dataStart; i < rows.length; i++) {
     const row = rows[i];
@@ -8194,15 +8203,22 @@ function parseIncidentDetail(rows) {
     // Employee name row: nameCol has text, dateCol empty, typeCol empty
     // Exclude metadata rows like "Policies", "Events", "Combined Events" etc.
     if (colA && !colB && !colD && !/^(policies|events|combined|lost.?time|patterns|actions?|other|\()/i.test(colA)) {
-      const st = fuzzyMatchStaff(colA);
-      if (st) { currentName = st; currentDate = null; }
-      else { unmatched.add(colA.split(',')[0] || colA); currentName = null; }
+      if (colA.indexOf(',') < 0) { currentName = null; continue; }
+      const st = directoryName(colA);
+      inDirectory = !!st;
+      currentName = st || colA;
+      currentDate = null;
+      if (!st) {
+        outside.add(colA);
+        (state.absenceLog[colA] || []).forEach(e => { e.writeUp = false; e.writeUpReason = ''; });
+      }
       continue;
     }
 
     // Date row: nameCol empty, dateCol has a date value, typeCol empty
     if (!colA && colB && !colD) {
-      const d = parseUKGDateStr(colB);
+      // Excel date cells arrive as serial numbers, CSV/paste as text
+      const d = parseUKGDateStr(typeof row[dateColIdx] === 'number' ? row[dateColIdx] : colB);
       if (d) currentDate = d;
       continue;
     }
@@ -8213,13 +8229,17 @@ function parseIncidentDetail(rows) {
     // Only process "Event" type rows (skip Pattern, Action, Combined)
     if (colD && !/^event$/i.test(colD)) { skipped++; continue; }
 
+    // "Occurrence - ..." lines are UKG policy markers, not separate absences
+    if (/^occurr?ence/i.test(colE || colE2)) { skipped++; continue; }
+
     const type  = mapCode(colE || colE2, colF);
-    const hours = type === 'tardy' ? 0 : 12;
+    // The report gives no hours: do not charge a partial absence as a full shift
+    const hours = (type === 'tardy' || type === 'early') ? 0 : 12;
 
     if (!state.absenceLog[currentName]) state.absenceLog[currentName] = [];
     if (state.absenceLog[currentName].some(e => e.date === currentDate && e.type === type)) { skipped++; continue; }
 
-    const { writeUp, writeUpReason } = calcWriteUp(currentName, currentDate, type, hours);
+    const { writeUp, writeUpReason } = inDirectory ? calcWriteUp(currentName, currentDate, type, hours) : { writeUp: false, writeUpReason: '' };
     state.absenceLog[currentName].push({
       date: currentDate, type, hours,
       note: 'UKG: ' + (colE||colE2) + (colF && colF !== colE ? ' (' + colF + ')' : ''),
@@ -8230,7 +8250,9 @@ function parseIncidentDetail(rows) {
   }
 
   persistSave();
-  return buildImportResult(imported, skipped, unmatched);
+  const result = buildImportResult(imported, skipped, unmatched);
+  if (result.ok && outside.size) result.msg += ` · ${outside.size} not in Directory: kept for lost time only, no write-up flags`;
+  return result;
 }
 
 function parseGenericAbsence(rows) {
@@ -8532,6 +8554,25 @@ function renderAbsenceKPI(year, roleFilter) {
       html += '</div></div>';
     });
     html += '</div>';
+  }
+
+  // People not in the Directory (left or not added): lost time only, no write-ups
+  if (roleFilter === 'ALL') {
+    const known = new Set(MASTER_STAFF.map(s => s.name));
+    const out = Object.keys(state.absenceLog).filter(n => !known.has(n)).map(n => {
+      const log = (state.absenceLog[n]||[]).filter(e => new Date(e.date+'T12:00:00').getFullYear() === year);
+      return { name:n, n:log.length, tardy:log.filter(e=>e.type==='tardy').length, hrs:log.filter(e=>e.type!=='tardy').reduce((a,e)=>a+(e.hours||0),0) };
+    }).filter(x => x.n).sort((a,b) => b.hrs - a.hrs || b.n - a.n);
+    if (out.length) {
+      const hrs = out.reduce((a,x)=>a+x.hrs,0), tardy = out.reduce((a,x)=>a+x.tardy,0);
+      const esc = t => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+      html += '<div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;grid-column:span 2;">';
+      html += '<div style="font-size:11px;color:var(--text3);margin-bottom:4px;">Not in Directory: lost time only, '+year+'</div>';
+      html += '<div style="font-size:20px;font-weight:700;">'+hrs+'h lost · '+tardy+' tardies</div>';
+      html += '<div style="font-size:11px;color:var(--text3);margin:2px 0 6px;">Unit total with them: '+(totalHours+hrs)+'h</div>';
+      out.forEach(x => { html += '<div style="font-size:11px;">'+esc(x.name)+' — '+x.hrs+'h, '+x.tardy+' tardies</div>'; });
+      html += '</div>';
+    }
   }
 
   el.innerHTML = html;
@@ -16393,11 +16434,21 @@ function parseEduRows(rows) {
   const dueCol  = dueIdx  >= 0 ? dueIdx  : -1;
   const startRow = (empIdx >= 0 || itemIdx >= 0) ? 1 : 0;
 
+  // HealthStream "UserAssignment" export = every open item for every person
+  const fullReport = itemIdx >= 0 && dueIdx >= 0 && header.includes('status');
+
+  // "Doe, Jane R." and "Doe, Jane" are one person; use the Directory spelling when there is one
+  const nameKey = n => { const [l, f] = String(n).split(','); return (l||'').trim().toLowerCase() + '|' + (f||'').trim().toLowerCase().slice(0, 3); };
+  const names = {};
+  MASTER_STAFF.forEach(s => { names[nameKey(s.name)] = s.name; });
+
   // Build map from this import: { name: [items] }
   const imported = {};
   for (let i = startRow; i < rows.length; i++) {
     const row  = rows[i];
-    const name = String(row[empCol] || '').trim().replace(/\.$/, ''); // strip trailing period
+    let name = String(row[empCol] || '').trim().replace(/\.$/, ''); // strip trailing period
+    // a double last name ("Doe Smith, Jane") also matches a Directory "Doe, Jane"
+    if (name.includes(',')) name = names[nameKey(name)] || names[nameKey(name.replace(/^([^ ,]+) [^,]*,/, '$1,'))] || (names[nameKey(name)] = name);
     const item = String(row[itemCol] || '').trim();
     const due  = dueCol >= 0 ? String(row[dueCol] || '').trim() : '';
     if (!name || !item) continue;
@@ -16412,8 +16463,13 @@ function parseEduRows(rows) {
     return;
   }
 
-  // Merge: only update staff who appear in this import
-  // Staff not in the import keep their existing education list untouched
+  // A full report replaces the list, so people who finished everything clear.
+  // Other files only update the staff who appear in them.
+  if (fullReport) {
+    const dropped = Object.keys(state.pendingEdu).filter(n => (state.pendingEdu[n]||[]).length && !imported[n]);
+    if (dropped.length && !confirm(`This report replaces the whole education list.\n\n${dropped.length} staff with items now are not in it and will show as clear. Continue?`)) return;
+    Object.keys(state.pendingEdu).forEach(n => { if (!imported[n]) delete state.pendingEdu[n]; });
+  }
   let updatedCount = 0;
   let addedCount = 0;
   Object.entries(imported).forEach(([name, items]) => {
@@ -16427,6 +16483,7 @@ function parseEduRows(rows) {
   const totalItems = Object.values(state.pendingEdu).reduce((s, a) => s + a.length, 0);
   showSaveBanner(`✓ Education updated: ${importedCount} staff · ${addedCount} items imported · ${totalItems} total in system`);
   renderEducation();
+  if (fullReport && window.eduFollowImported) window.eduFollowImported();
 }
 
 // ── NOTIFY MODAL ──
@@ -16448,9 +16505,18 @@ function openNotifyModal(name) {
   // Build default message
   let msg = `Hi ${name.split(',')[1]?.trim() || name},\n\nThis is a reminder that you have the following items requiring attention:\n\n`;
   if (items.length) {
-    msg += `📚 PENDING EDUCATION (${items.length} items):\n`;
-    items.forEach(i => msg += `  • ${i}\n`);
-    msg += '\n';
+    const today = new Date(); today.setHours(0,0,0,0);
+    const due = i => { const m = i.match(/\(Due: ([^)]+)\)$/); return m ? new Date(m[1]) : new Date(8640000000000000); };
+    const sorted = items.slice().sort((a,b) => due(a) - due(b));
+    const section = (title, list) => {
+      if (!list.length) return;
+      msg += `${title} (${list.length}):\n`;
+      list.slice(0, 12).forEach(i => msg += `  • ${i}\n`);
+      if (list.length > 12) msg += `  • …and ${list.length - 12} more in HealthStream\n`;
+      msg += '\n';
+    };
+    section('OVERDUE', sorted.filter(i => due(i) < today));
+    section('COMING DUE', sorted.filter(i => due(i) >= today));
   }
   if (expCerts.length) {
     msg += `⚠️ EXPIRING CERTIFICATIONS:\n`;
@@ -40651,6 +40717,132 @@ var CC_SYNC_VERSION = 'sync-v2';
   });
   function arm() { render(); load(); }
   if (document.readyState === 'complete') setTimeout(arm, 3400); else window.addEventListener('load', function () { setTimeout(arm, 3400); });
+})();
+
+</script>
+<script>
+/* ──────────────────────────────────────────────────────────────
+   Education follow-up (Education tab)
+   Who is overdue, who has items due in 30 days, when each was last reminded,
+   and who is still open after a reminder. Reminder history and report date are
+   saved in their own tracker_state row (key 'edu_followup').
+   "Reminded" = the text, email or printout was opened from CC; CC cannot
+   confirm it was sent.
+   ────────────────────────────────────────────────────────────── */
+(function () {
+  'use strict';
+
+  var KEY = 'edu_followup', SOON = 30, STALE = 14;
+  var data = null, err = '';
+  var TH = 'text-align:left;padding:6px 8px;font-size:11px;color:var(--text3);border-bottom:1px solid var(--border);white-space:nowrap;';
+  var TD = 'padding:5px 8px;font-size:12px;border-bottom:1px solid var(--border);';
+
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function cfg() { var c = typeof getSBConfig === 'function' ? getSBConfig() : null; return c && c.url && c.key ? c : null; }
+  function headers(c) { return { apikey: c.key, Authorization: 'Bearer ' + c.key, 'Content-Type': 'application/json' }; }
+  function today() { var d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+  function iso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function short(s) { return s ? +s.slice(5, 7) + '/' + +s.slice(8, 10) : ''; }
+  function dueOf(item) { var m = item.match(/\(Due: ([^)]+)\)$/); var d = m ? new Date(m[1]) : null; return d && !isNaN(d) ? d : null; }
+
+  function fetchSaved() {
+    var c = cfg();
+    if (!c) return Promise.reject(new Error('Supabase not connected'));
+    return fetch(c.url + '/rest/v1/tracker_state?key=eq.' + KEY + '&select=value', { headers: headers(c) })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (rows) { var v = rows.length && rows[0].value ? JSON.parse(rows[0].value) : {}; v.notices = v.notices || {}; return v; });
+  }
+  function update(change) {
+    // re-read first so another device's reminders are not overwritten
+    return fetchSaved().then(function (v) {
+      change(v);
+      var c = cfg();
+      return fetch(c.url + '/rest/v1/tracker_state?on_conflict=key', {
+        method: 'POST',
+        headers: Object.assign({ Prefer: 'resolution=merge-duplicates' }, headers(c)),
+        body: JSON.stringify({ key: KEY, value: JSON.stringify(v), updated_at: new Date().toISOString() })
+      }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); data = v; err = ''; });
+    }).catch(function (e) { err = 'Not saved (' + e.message + ').'; }).then(render);
+  }
+  function load() {
+    return fetchSaved().then(function (v) { data = v; err = ''; }).catch(function (e) { err = 'Could not load reminder history (' + e.message + ').'; }).then(render);
+  }
+
+  function rows() {
+    var t = today(), edge = new Date(t.getTime()); edge.setDate(edge.getDate() + SOON);
+    // people on the report but not in the Directory are listed last and never flagged
+    var known = {};
+    MASTER_STAFF.forEach(function (s) { known[s.name] = 1; });
+    var people = MASTER_STAFF.filter(function (s) { return s.job !== 'NURSE MGR'; })
+      .concat(Object.keys(state.pendingEdu).filter(function (n) { return !known[n]; }).map(function (n) { return { name: n, job: 'not in Directory', outside: true }; }));
+    return people.map(function (s) {
+      var items = (state.pendingEdu[s.name] || []), over = [], soon = [], oldest = null;
+      items.forEach(function (i) {
+        var d = dueOf(i);
+        if (!d) return;
+        if (d < t) { over.push(i); if (!oldest || d < oldest) oldest = d; }
+        else if (d <= edge) soon.push(i);
+      });
+      var past = ((data || {}).notices || {})[s.name] || [];
+      var last = past[past.length - 1];
+      var repeat = !s.outside && !!last && past.some(function (n) { return n.d < iso(t) && n.overdue.some(function (i) { return over.indexOf(i) >= 0; }); });
+      return { name: s.name, job: s.job, outside: !!s.outside, over: over, soon: soon, oldest: oldest, last: last, times: past.length, repeat: repeat };
+    }).filter(function (r) { return r.over.length || r.soon.length; })
+      .sort(function (a, b) { return (a.outside - b.outside) || (b.repeat - a.repeat) || (b.over.length - a.over.length) || (b.soon.length - a.soon.length); });
+  }
+
+  function render() {
+    var host = document.getElementById('edufollow-root');
+    if (!host) return;
+    var list = rows();
+    var late = list.filter(function (r) { return r.over.length; });
+    var items = late.reduce(function (a, r) { return a + r.over.length; }, 0);
+    var at = (data || {}).importedAt;
+    var age = at ? Math.floor((today() - new Date(at + 'T00:00:00')) / 86400000) : null;
+    var asOf = !at ? 'Upload the HealthStream report with Import Education CSV to date this list.'
+      : 'HealthStream report loaded ' + short(at) + (age > STALE ? ' — over ' + STALE + ' days old. Upload a new one before reminding anyone.' : '');
+    host.innerHTML = '<div class="card" style="margin-bottom:14px;"><div class="card-header"><div class="card-title">Who is behind</div></div>' +
+      '<div style="font-size:12px;margin-bottom:6px;color:' + (!at || age > STALE ? 'var(--amber2)' : 'var(--text3)') + ';">' + asOf + '</div>' +
+      '<div style="font-size:13px;margin-bottom:8px;"><b>' + late.length + '</b> staff overdue (' + items + ' items) · <b>' +
+      list.filter(function (r) { return r.soon.length; }).length + '</b> with items due in ' + SOON + ' days</div>' +
+      (err ? '<div role="status" style="font-size:12px;color:var(--red2);margin-bottom:6px;">' + esc(err) + '</div>' : '') +
+      (list.length ? '<div style="max-height:360px;overflow:auto;"><table style="width:100%;border-collapse:collapse;"><thead><tr>' +
+        ['Staff', 'Overdue', 'Oldest due', 'Due in ' + SOON + 'd', 'Reminded', ''].map(function (h) { return '<th style="' + TH + '">' + h + '</th>'; }).join('') +
+        '</tr></thead><tbody>' + list.map(function (r) {
+          return '<tr><td style="' + TD + '">' + esc(r.name) + ' <span style="color:var(--text3);">' + esc(r.job) + '</span>' +
+            (r.repeat ? ' <span style="color:var(--red2);font-weight:700;">Still open after reminder: coach</span>' : '') + '</td>' +
+            '<td style="' + TD + (r.over.length ? 'color:var(--red2);font-weight:700;' : '') + '">' + r.over.length + '</td>' +
+            '<td style="' + TD + '">' + (r.oldest ? (r.oldest.getMonth() + 1) + '/' + r.oldest.getDate() + '/' + String(r.oldest.getFullYear()).slice(2) : '') + '</td>' +
+            '<td style="' + TD + '">' + r.soon.length + '</td>' +
+            '<td style="' + TD + 'white-space:nowrap;">' + (r.last ? short(r.last.d) + ' (' + r.times + ')' : '—') + '</td>' +
+            '<td style="' + TD + 'text-align:right;"><button class="btn btn-ghost btn-sm" data-edu-remind="' + esc(r.name) + '">Draft reminder</button></td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div style="font-size:12px;color:var(--green2);">Nobody is overdue or due soon.</div>') +
+      '</div>';
+  }
+
+  window.eduFollowImported = function () { render(); update(function (v) { v.importedAt = iso(today()); }); };
+
+  var send = window.doNotify;
+  window.doNotify = function (type) {
+    var name = _notifyName;
+    send(type);
+    var opened = type === 'print' || (type === 'sms' ? state.phones[name] : state.emails[name]);
+    if (!opened) return;
+    var over = (state.pendingEdu[name] || []).filter(function (i) { var d = dueOf(i); return d && d < today(); });
+    update(function (v) {
+      var list = v.notices[name] = v.notices[name] || [], d = iso(today());
+      if (list.length && list[list.length - 1].d === d) list.pop();
+      list.push({ d: d, via: type, overdue: over });
+    });
+  };
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-edu-remind]');
+    if (b) return openNotifyModal(b.getAttribute('data-edu-remind'));
+    if (e.target.closest && e.target.closest('[data-panel="education"]')) { render(); load(); }
+  });
+  function arm() { render(); load(); }
+  if (document.readyState === 'complete') setTimeout(arm, 3500); else window.addEventListener('load', function () { setTimeout(arm, 3500); });
 })();
 
 </script>

@@ -1744,8 +1744,16 @@ function parseIncidentDetail(rows) {
     return 'call';
   }
 
-  let currentName = null, currentDate = null, imported = 0, skipped = 0;
+  let currentName = null, currentDate = null, imported = 0, skipped = 0, inDirectory = false;
   const unmatched = new Set();
+  const outside = new Set();   // not in the Directory: kept for lost time, never flagged
+
+  // A shared last name alone is not a match: first names must agree
+  function directoryName(raw) {
+    const st = fuzzyMatchStaff(raw);
+    const first = n => String(n.split(',')[1] || '').trim().toLowerCase().slice(0, 3);
+    return st && first(st) === first(raw) ? st : null;
+  }
 
   for (let i = dataStart; i < rows.length; i++) {
     const row = rows[i];
@@ -1765,15 +1773,22 @@ function parseIncidentDetail(rows) {
     // Employee name row: nameCol has text, dateCol empty, typeCol empty
     // Exclude metadata rows like "Policies", "Events", "Combined Events" etc.
     if (colA && !colB && !colD && !/^(policies|events|combined|lost.?time|patterns|actions?|other|\()/i.test(colA)) {
-      const st = fuzzyMatchStaff(colA);
-      if (st) { currentName = st; currentDate = null; }
-      else { unmatched.add(colA.split(',')[0] || colA); currentName = null; }
+      if (colA.indexOf(',') < 0) { currentName = null; continue; }
+      const st = directoryName(colA);
+      inDirectory = !!st;
+      currentName = st || colA;
+      currentDate = null;
+      if (!st) {
+        outside.add(colA);
+        (state.absenceLog[colA] || []).forEach(e => { e.writeUp = false; e.writeUpReason = ''; });
+      }
       continue;
     }
 
     // Date row: nameCol empty, dateCol has a date value, typeCol empty
     if (!colA && colB && !colD) {
-      const d = parseUKGDateStr(colB);
+      // Excel date cells arrive as serial numbers, CSV/paste as text
+      const d = parseUKGDateStr(typeof row[dateColIdx] === 'number' ? row[dateColIdx] : colB);
       if (d) currentDate = d;
       continue;
     }
@@ -1784,13 +1799,17 @@ function parseIncidentDetail(rows) {
     // Only process "Event" type rows (skip Pattern, Action, Combined)
     if (colD && !/^event$/i.test(colD)) { skipped++; continue; }
 
+    // "Occurrence - ..." lines are UKG policy markers, not separate absences
+    if (/^occurr?ence/i.test(colE || colE2)) { skipped++; continue; }
+
     const type  = mapCode(colE || colE2, colF);
-    const hours = type === 'tardy' ? 0 : 12;
+    // The report gives no hours: do not charge a partial absence as a full shift
+    const hours = (type === 'tardy' || type === 'early') ? 0 : 12;
 
     if (!state.absenceLog[currentName]) state.absenceLog[currentName] = [];
     if (state.absenceLog[currentName].some(e => e.date === currentDate && e.type === type)) { skipped++; continue; }
 
-    const { writeUp, writeUpReason } = calcWriteUp(currentName, currentDate, type, hours);
+    const { writeUp, writeUpReason } = inDirectory ? calcWriteUp(currentName, currentDate, type, hours) : { writeUp: false, writeUpReason: '' };
     state.absenceLog[currentName].push({
       date: currentDate, type, hours,
       note: 'UKG: ' + (colE||colE2) + (colF && colF !== colE ? ' (' + colF + ')' : ''),
@@ -1801,7 +1820,9 @@ function parseIncidentDetail(rows) {
   }
 
   persistSave();
-  return buildImportResult(imported, skipped, unmatched);
+  const result = buildImportResult(imported, skipped, unmatched);
+  if (result.ok && outside.size) result.msg += ` · ${outside.size} not in Directory: kept for lost time only, no write-up flags`;
+  return result;
 }
 
 function parseGenericAbsence(rows) {

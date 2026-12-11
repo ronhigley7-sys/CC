@@ -214,11 +214,21 @@ function parseEduRows(rows) {
   const dueCol  = dueIdx  >= 0 ? dueIdx  : -1;
   const startRow = (empIdx >= 0 || itemIdx >= 0) ? 1 : 0;
 
+  // HealthStream "UserAssignment" export = every open item for every person
+  const fullReport = itemIdx >= 0 && dueIdx >= 0 && header.includes('status');
+
+  // "Doe, Jane R." and "Doe, Jane" are one person; use the Directory spelling when there is one
+  const nameKey = n => { const [l, f] = String(n).split(','); return (l||'').trim().toLowerCase() + '|' + (f||'').trim().toLowerCase().slice(0, 3); };
+  const names = {};
+  MASTER_STAFF.forEach(s => { names[nameKey(s.name)] = s.name; });
+
   // Build map from this import: { name: [items] }
   const imported = {};
   for (let i = startRow; i < rows.length; i++) {
     const row  = rows[i];
-    const name = String(row[empCol] || '').trim().replace(/\.$/, ''); // strip trailing period
+    let name = String(row[empCol] || '').trim().replace(/\.$/, ''); // strip trailing period
+    // a double last name ("Doe Smith, Jane") also matches a Directory "Doe, Jane"
+    if (name.includes(',')) name = names[nameKey(name)] || names[nameKey(name.replace(/^([^ ,]+) [^,]*,/, '$1,'))] || (names[nameKey(name)] = name);
     const item = String(row[itemCol] || '').trim();
     const due  = dueCol >= 0 ? String(row[dueCol] || '').trim() : '';
     if (!name || !item) continue;
@@ -233,8 +243,13 @@ function parseEduRows(rows) {
     return;
   }
 
-  // Merge: only update staff who appear in this import
-  // Staff not in the import keep their existing education list untouched
+  // A full report replaces the list, so people who finished everything clear.
+  // Other files only update the staff who appear in them.
+  if (fullReport) {
+    const dropped = Object.keys(state.pendingEdu).filter(n => (state.pendingEdu[n]||[]).length && !imported[n]);
+    if (dropped.length && !confirm(`This report replaces the whole education list.\n\n${dropped.length} staff with items now are not in it and will show as clear. Continue?`)) return;
+    Object.keys(state.pendingEdu).forEach(n => { if (!imported[n]) delete state.pendingEdu[n]; });
+  }
   let updatedCount = 0;
   let addedCount = 0;
   Object.entries(imported).forEach(([name, items]) => {
@@ -248,6 +263,7 @@ function parseEduRows(rows) {
   const totalItems = Object.values(state.pendingEdu).reduce((s, a) => s + a.length, 0);
   showSaveBanner(`✓ Education updated: ${importedCount} staff · ${addedCount} items imported · ${totalItems} total in system`);
   renderEducation();
+  if (fullReport && window.eduFollowImported) window.eduFollowImported();
 }
 
 // ── NOTIFY MODAL ──
@@ -269,9 +285,18 @@ function openNotifyModal(name) {
   // Build default message
   let msg = `Hi ${name.split(',')[1]?.trim() || name},\n\nThis is a reminder that you have the following items requiring attention:\n\n`;
   if (items.length) {
-    msg += `📚 PENDING EDUCATION (${items.length} items):\n`;
-    items.forEach(i => msg += `  • ${i}\n`);
-    msg += '\n';
+    const today = new Date(); today.setHours(0,0,0,0);
+    const due = i => { const m = i.match(/\(Due: ([^)]+)\)$/); return m ? new Date(m[1]) : new Date(8640000000000000); };
+    const sorted = items.slice().sort((a,b) => due(a) - due(b));
+    const section = (title, list) => {
+      if (!list.length) return;
+      msg += `${title} (${list.length}):\n`;
+      list.slice(0, 12).forEach(i => msg += `  • ${i}\n`);
+      if (list.length > 12) msg += `  • …and ${list.length - 12} more in HealthStream\n`;
+      msg += '\n';
+    };
+    section('OVERDUE', sorted.filter(i => due(i) < today));
+    section('COMING DUE', sorted.filter(i => due(i) >= today));
   }
   if (expCerts.length) {
     msg += `⚠️ EXPIRING CERTIFICATIONS:\n`;
