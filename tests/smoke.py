@@ -12,6 +12,8 @@ with sync_playwright() as p:
     browser = p.chromium.launch(args=["--no-sandbox"])
     page = browser.new_page(viewport={"width": 1400, "height": 900})
     page.on("pageerror", lambda e: errors.append(str(e)))
+    # signed-in owner (fake token; the network is blocked below)
+    page.add_init_script("""localStorage.setItem('ron_cc_session', JSON.stringify({access: 'test', refresh: 'test', expires: Date.now() + 3600000}))""")
     # offline: only file:// allowed, so Supabase/CDN calls are blocked and must fail gracefully
     page.route("**/*", lambda r: r.continue_() if r.request.url.startswith("file:") else r.abort())
     page.goto(path.as_uri())
