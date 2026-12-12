@@ -54,16 +54,36 @@
     return new Promise(function (resolve) { waiting.push(resolve); }).then(accessToken);
   }
 
+  var PUB = URL_ + '/storage/v1/object/public/cc-docs/';
+  var PRIV = URL_ + '/storage/v1/object/authenticated/cc-docs/';
+
   window.fetch = function (input, init) {
     var url = typeof input === 'string' ? input : (input && (input.url || input.href)) || '';
-    // These allow only the public key today, so leave them unchanged until the database rules are rewritten.
-    if (url.indexOf(URL_ + '/rest/') !== 0 || /\/rest\/v1\/(schedule_pref_|debrief_entries|shop_board_kv)/.test(url)) return realFetch(input, init);
+    if (url.indexOf(URL_ + '/rest/') !== 0 && url.indexOf(URL_ + '/storage/') !== 0) return realFetch(input, init);
+    // Stored documents are private: read them through the signed-in address.
+    if (url.indexOf(PUB) === 0) input = PRIV + url.slice(PUB.length);
     return accessToken().then(function (t) {
       var headers = new Headers((init && init.headers) || (input && input.headers) || {});
+      headers.set('apikey', headers.get('apikey') || KEY);
       headers.set('Authorization', 'Bearer ' + t);
       return realFetch(input, Object.assign({}, init, { headers: headers }));
     });
   };
+
+  // A plain link can't carry the sign-in, so fetch the document and open the copy.
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest && e.target.closest('a[href]');
+    if (!a || a.href.indexOf(PUB) !== 0) return;
+    e.preventDefault();
+    var tab = window.open('', '_blank');
+    window.fetch(a.href).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.blob();
+    }).then(function (blob) {
+      var u = URL.createObjectURL(blob);
+      if (tab) tab.location.href = u; else location.href = u;
+    }).catch(function (err) { if (tab) tab.close(); alert('Could not open the document: ' + err.message); });
+  }, true);
 
   function showLogin() {
     if (document.getElementById('ownerLogin')) return;
