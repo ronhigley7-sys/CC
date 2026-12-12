@@ -51,7 +51,8 @@
 
   window.fetch = function (input, init) {
     var url = typeof input === 'string' ? input : (input && (input.url || input.href)) || '';
-    if (url.indexOf(URL_ + '/rest/') !== 0 && url.indexOf(URL_ + '/storage/') !== 0) return realFetch(input, init);
+    // These allow only the public key today, so leave them unchanged until the database rules are rewritten.
+    if (url.indexOf(URL_ + '/rest/') !== 0 || /\/rest\/v1\/(schedule_pref_|debrief_entries|shop_board_kv)/.test(url)) return realFetch(input, init);
     return accessToken().then(function (t) {
       var headers = new Headers((init && init.headers) || (input && input.headers) || {});
       headers.set('Authorization', 'Bearer ' + t);
