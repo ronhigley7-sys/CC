@@ -1,7 +1,12 @@
 // Owner sign-in (Supabase Auth). Database requests wait until signed in, then carry the owner's token.
 // Employee variance links (?vf=) skip this entirely.
 (function () {
-  if (new URLSearchParams(location.search).get('vf')) return;
+  // Staff response links are switched off. To turn them back on, replace these lines with a plain return for ?vf=.
+  if (new URLSearchParams(location.search).has('vf')) {
+    window.stop();
+    document.documentElement.innerHTML = '<body style="font-family:system-ui;padding:32px;text-align:center"><h2>This link has been turned off</h2><p>Nothing can be submitted here. Please see your manager.</p></body>';
+    return;
+  }
   var URL_ = 'https://xnsdvdfceflmagfhpycw.supabase.co';
   var KEY = 'sb_publishable_X3VPp9di5Ve-fw_uJJTUyQ_Ztzi6mds';
   var STORE = 'ron_cc_session';

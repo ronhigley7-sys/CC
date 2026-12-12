@@ -1258,6 +1258,7 @@ function findStaffEmail(name) {
 }
 
 async function sendVarianceToStaff() {
+  alert('Staff response links are switched off.'); return;
   const v = getVarFormData();
   if (!v.name) { alert('Please select a staff member.'); return; }
   if (!v.types.length && !document.getElementById('var-type-custom')?.value) {
