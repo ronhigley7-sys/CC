@@ -980,7 +980,7 @@ function renderYearReview() {
       }
       if (pP !== null) {
         if (pP >= (goals.painTarget||90)) sug.strengths.push('Pain reassessment rate: '+pP+'% — meets the '+(goals.painTarget||90)+'% goal. Demonstrates consistent patient comfort follow-through.');
-        else sug.opportunities.push('Pain reassessment at '+pP+'% (goal: '+(goals.painTarget||90)+'%). Document reassessment within 30 minutes of every pain intervention.');
+        else sug.opportunities.push('Pain reassessment at '+pP+'% (goal: '+(goals.painTarget||90)+'%). Document reassessment within 60 minutes for PO and 30 minutes for IV medication.');
       }
     }
     if (totFalls > 0) sug.opportunities.push('Unit had '+totFalls+' patient fall(s) in '+yr+'. Reinforce hourly rounding, bed alarm compliance, and fall bundle adherence.');

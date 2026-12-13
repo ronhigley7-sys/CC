@@ -83,7 +83,7 @@ const EDU_TOPICS = {
       'Numeric (0-10): use for alert, oriented patients — ask patient to rate',
       'FACES: use for pediatric, cognitive impairment, or language barriers',
       'CPOT (Critical Care Pain Observation Tool): facial expression, body movements, muscle tension, ventilator compliance',
-      'Reassessment: within 30 minutes of any pain intervention — document in EHR',
+      'Reassessment: within 60 minutes for PO and 30 minutes for IV medication — document in EHR',
       'Non-verbal signs: grimacing, guarding, restlessness, elevated HR/BP — treat and reassess',
       'Goal: pain controlled to functional level — not necessarily 0',
     ],
@@ -97,7 +97,7 @@ const EDU_TOPICS = {
       'Opioid safety: assess sedation level (POSS scale) before each dose',
       'Hold opioid if: POSS score 3-4, RR <8, SpO2 <92% — notify provider',
       'Naloxone: know location on unit, indication, dose (0.4 mg IV/IM), call rapid response',
-      'Document: pain score before, intervention given, pain score 30 min after — every time',
+      'Document: pain score before, intervention given, pain score after (PO 60 min, IV 30 min) — every time',
     ],
     references: 'AOMC Pain Management Policy · CDC Opioid Prescribing Guidelines'
   },
@@ -402,7 +402,7 @@ const EDU_LIBRARY = {
     ],
     // ── Quality & Safety ──
     'Quality & Safety': [
-      'Pain Reassessment: 30-Minute Post-Intervention Documentation',
+      'Pain Reassessment: PO 60-Minute, IV 30-Minute Documentation',
       'Hand Hygiene Compliance: WHO 5 Moments',
       'Isolation Precautions: Contact, Droplet, Airborne, Protective',
       'Patient Identification: Two Identifiers Before All Interventions',
