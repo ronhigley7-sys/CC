@@ -61,6 +61,15 @@ function rebuildMasterStaff() {
   pushBoardRoster();
 }
 
+// Start date for the float board: Onboarding first, then Directory hire date, then agency contract start
+function boardStartDate(name) {
+  const d = ((state.onboarding || {})[name] || {}).startDate
+    || (state.hireDates || {})[name]
+    || ((state.agencyDates || {})[name] || {}).contractStart || '';
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(d);
+  return (us ? `${us[3]}-${us[1].padStart(2,'0')}-${us[2].padStart(2,'0')}` : d) || undefined;
+}
+
 function pushBoardRoster() {
   // Push roster to Supabase so staff form and float board always use CC as source of truth
   const EXCLUDED = ['Ron Higley', 'Ronald Higley'];
@@ -68,7 +77,7 @@ function pushBoardRoster() {
     .filter(s => s.job !== 'UC' && s.job !== 'NM' && !EXCLUDED.includes(s.name))
     // hidden staff are sent as inactive, which the float/sitter board already skips
     .map(s => ({ name: s.name, role: s.job, status: (state.boardHidden || {})[s.name] ? 'inactive' : 'active',
-      startDate: ((state.onboarding || {})[s.name] || {}).startDate || undefined }));
+      startDate: boardStartDate(s.name) }));
 
   const cfg = getSBConfig();
   if (cfg.enabled && cfg.url && cfg.key) {
