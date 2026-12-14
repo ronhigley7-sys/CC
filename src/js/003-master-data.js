@@ -58,13 +58,17 @@ function rebuildMasterStaff() {
     return a.name.localeCompare(b.name);
   });
   buildStaffDatalist();
+  pushBoardRoster();
+}
 
+function pushBoardRoster() {
   // Push roster to Supabase so staff form and float board always use CC as source of truth
   const EXCLUDED = ['Ron Higley', 'Ronald Higley'];
   const roster = MASTER_STAFF
     .filter(s => s.job !== 'UC' && s.job !== 'NM' && !EXCLUDED.includes(s.name))
     // hidden staff are sent as inactive, which the float/sitter board already skips
-    .map(s => ({ name: s.name, role: s.job, status: (state.boardHidden || {})[s.name] ? 'inactive' : 'active' }));
+    .map(s => ({ name: s.name, role: s.job, status: (state.boardHidden || {})[s.name] ? 'inactive' : 'active',
+      startDate: ((state.onboarding || {})[s.name] || {}).startDate || undefined }));
 
   const cfg = getSBConfig();
   if (cfg.enabled && cfg.url && cfg.key) {

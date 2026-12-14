@@ -179,6 +179,7 @@ var CC_SYNC_VERSION = 'sync-v2';
           localStorage.removeItem('_sbPendingSync');
           if (merged) { try { Object.assign(state, data); rerender(); } catch (e) {} showSaveBanner('☁️ Merged changes from your other device before saving'); }
           updateSyncBadge(true);
+          try { pushBoardRoster(); } catch (e) {}   // start dates / hidden names reach the float board
           return;
         }
         // 0 rows updated → someone saved after we last synced: merge and retry
