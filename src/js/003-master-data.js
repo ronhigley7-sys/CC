@@ -77,7 +77,8 @@ function pushBoardRoster() {
     .filter(s => s.job !== 'UC' && s.job !== 'NM' && !EXCLUDED.includes(s.name))
     // hidden staff are sent as inactive, which the float/sitter board already skips
     .map(s => ({ name: s.name, role: s.job, status: (state.boardHidden || {})[s.name] ? 'inactive' : 'active',
-      startDate: boardStartDate(s.name) }));
+      startDate: boardStartDate(s.name),
+      shift: (state.empShifts || {})[s.name] || undefined }));
 
   const cfg = getSBConfig();
   if (cfg.enabled && cfg.url && cfg.key) {
