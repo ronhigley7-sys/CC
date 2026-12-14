@@ -1985,7 +1985,7 @@ function renderDirectory() {
   if (smsPanel) smsPanel.style.display = (shiftTab === 'OFF_ALL') ? 'block' : 'none';
 
   tbody.innerHTML = staff.length === 0
-    ? `<tr><td colspan="15" style="text-align:center;color:var(--text3);padding:20px;font-style:italic;">No staff match this filter.</td></tr>`
+    ? `<tr><td colspan="23" style="text-align:center;color:var(--text3);padding:20px;font-style:italic;">No staff match this filter.</td></tr>`
     : staff.map(s => {
         const isWorking = working.has(s.name);
         const cls       = isWorking ? 'working-today' : 'off-today';
@@ -2091,6 +2091,7 @@ function renderDirectory() {
         return `<tr class="${cls}">
           <td style="font-weight:600;"><span onclick="openEmployeeHub('${safe}')" style="cursor:pointer;color:var(--accent2);text-decoration:underline dotted;text-underline-offset:2px;" title="View full employee profile">${s.name}</span>${isCustom?' <span style="font-size:11px;color:var(--accent2);background:rgba(46,125,209,0.15);border-radius:3px;padding:1px 5px;">Custom</span>':''}${isAgency?`<div style="font-size:11px;color:var(--purple2);margin-top:2px;">🏥 Agency${empAgency.contractNum?' <span style="font-family:IBM Plex Mono,monospace;background:rgba(139,92,246,0.12);color:var(--accent2);padding:1px 5px;border-radius:3px;">#'+empAgency.contractNum+'</span>':''}</div>`:''}</td>
           <td><span class="tag tag-${s.job.toLowerCase()}">${s.job}</span></td>
+          <td>${['RN','LPN','CA'].includes(s.job) ? `<button onclick="toggleFloatBoard('${safe}')" title="Click to ${(state.boardHidden||{})[s.name]?'add to':'keep off'} the float/sitter board" style="padding:3px 8px;border-radius:4px;border:1px solid ${(state.boardHidden||{})[s.name]?'var(--red2)':'var(--border)'};background:transparent;color:${(state.boardHidden||{})[s.name]?'var(--red2)':'var(--green2)'};font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;">${(state.boardHidden||{})[s.name]?'🚫 Off board':'✓ On board'}</button>` : '<span style="color:var(--text3);font-size:11px;">—</span>'}</td>
           <td>${shiftToggle}</td>
           <td>${fteSelect}</td>
           <td class="dir-col-collapsible">${wkndToggle}</td>

@@ -2332,6 +2332,7 @@ function spPullAndMerge() { sbPoll(); }
 // Build save payload for both localStorage and Supabase
 function buildSavePayload() {
   return {
+    boardHidden: state.boardHidden || {},
     phones: state.phones, emails: state.emails, birthdays: state.birthdays,
     anniversaries: state.anniversaries, hireDates: state.hireDates, notes: state.notes,
     chargeNurses: state.chargeNurses, charge3C: state.charge3C, staff3C: state.staff3C, codeResponseTeam: state.codeResponseTeam,
@@ -2632,6 +2633,7 @@ function applyLoadedData(data) {
     if (has('removedStaff'))  state.removedStaff  = data.removedStaff  || [];
     if (has('dailyEduLog'))   state.dailyEduLog   = data.dailyEduLog   || {};
     if (has('agencyDates'))   state.agencyDates   = data.agencyDates   || {};
+    if (has('boardHidden'))   state.boardHidden   = data.boardHidden   || {};
     rebuildMasterStaff();
   } catch(e) { console.warn('applyLoadedData failed:', e); }
 }

@@ -63,7 +63,8 @@ function rebuildMasterStaff() {
   const EXCLUDED = ['Ron Higley', 'Ronald Higley'];
   const roster = MASTER_STAFF
     .filter(s => s.job !== 'UC' && s.job !== 'NM' && !EXCLUDED.includes(s.name))
-    .map(s => ({ name: s.name, role: s.job, status: 'active' }));
+    // hidden staff are sent as inactive, which the float/sitter board already skips
+    .map(s => ({ name: s.name, role: s.job, status: (state.boardHidden || {})[s.name] ? 'inactive' : 'active' }));
 
   const cfg = getSBConfig();
   if (cfg.enabled && cfg.url && cfg.key) {
@@ -885,6 +886,16 @@ function saveEmpFTE(name, val) {
   state.empFTE[name] = val;
   persistSave();
   showSaveBanner(`💾 FTE saved for ${name.split(',')[0]}`);
+}
+
+function toggleFloatBoard(name) {
+  if (!state.boardHidden) state.boardHidden = {};
+  const hide = !state.boardHidden[name];
+  if (hide) state.boardHidden[name] = true; else delete state.boardHidden[name];
+  persistSave();
+  rebuildMasterStaff(); // re-sends the roster to the float/sitter board
+  showSaveBanner(`💾 ${name.split(',')[0]} ${hide ? 'removed from' : 'added back to'} the float/sitter board`);
+  renderDirectory();
 }
 
 function toggle48hr(name) {
