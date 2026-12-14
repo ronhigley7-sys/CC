@@ -109,6 +109,24 @@
     rcMemo = { from: from, stamp: stamp, map: map };
     return map;
   }
+  /* Daily Audit Check "Add to coaching" saves one audit_findings row per person and miss, with an id starting daily-. */
+  var daily = { rows: [], at: 0, loading: false };
+  function loadDaily(force) {
+    var c = typeof getSBConfig === 'function' ? getSBConfig() : null;
+    if (!c || !c.url || !c.key || daily.loading || (!force && daily.at && Date.now() - daily.at < 60000)) return;
+    daily.loading = true;
+    var since = new Date(); since.setDate(since.getDate() - 365);
+    fetch(c.url + '/rest/v1/audit_findings?select=finding_date,unit,staff_names,tags&id=like.daily-*&finding_date=gte.' + dayKey(since) + '&order=finding_date.desc,id.desc&limit=1000',
+      { headers: { apikey: c.key, Authorization: 'Bearer ' + c.key } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (rows) { daily.rows = rows; daily.at = Date.now(); daily.loading = false; render(); })
+      .catch(function (e) { daily.at = Date.now(); daily.loading = false; console.error('Daily audit misses did not load', e); });
+  }
+  function dailyFor(name, from) {
+    return daily.rows.filter(function (r) { return r.finding_date >= from && (r.staff_names || []).indexOf(name) >= 0; })
+      .map(function (r) { return { date: r.finding_date, unit: r.unit, tags: r.tags }; });
+  }
+
   function metrics(name, days) {
     var from = cutoff(days), t = T(), out = { cats: {} };
     var mine = sc().obs.filter(function (o) { return o.name === name && o.date >= from; });
@@ -136,9 +154,8 @@
       pc.n += rt.n; pc.pass += rt.pass; pc.pct = Math.round(pc.pass / pc.n * 100);
     }
     out.platoFails = platoFails(name, from);
-    // morning audits (existing tracker): misses by this person
-    var ma = (state.morningAudits || []).filter(function (r) { return r.who === name && r.date >= from; });
-    out.audits = ma.length; out.auditsOpen = ma.filter(function (r) { return !r.completed; }).length;
+    // Daily Audit Check: misses added to coaching for this person
+    out.daily = dailyFor(name, from); out.audits = out.daily.length;
     // attendance
     var yr = new Date().getFullYear(), log = (state.absenceLog || {})[name] || [];
     var ytd = log.filter(function (e) { return new Date(e.date + 'T12:00:00').getFullYear() === yr; });
@@ -163,7 +180,7 @@
     });
     if (out.bcma.pct !== null) { if (out.bcma.pct < 85) { red++; why.push('BCMA ' + out.bcma.pct + '%'); } else if (out.bcma.pct <= 95) yel++; }
     if (out.platoFails >= 3) { red++; why.push('PLATO fails ×' + out.platoFails); } else if (out.platoFails >= 1) yel++;
-    if (out.auditsOpen >= 2 || out.audits >= 4) { red++; why.push('Audit misses ×' + out.audits); } else if (out.audits >= 2) yel++;
+    if (out.audits >= 4) { red++; why.push('Audit misses ×' + out.audits); } else if (out.audits >= 2) yel++;
     var tl = (typeof TARDY_WRITEUP_COUNT !== 'undefined' ? TARDY_WRITEUP_COUNT : 3), bl = (typeof ANNUAL_BANK_HOURS !== 'undefined' ? ANNUAL_BANK_HOURS : 56);
     if (out.tardyYtd >= tl || out.bankYtd > bl) { red++; why.push('Attendance'); }
     else if (out.tardyYtd >= tl - 1 || out.bankYtd > bl * 0.75) yel++;
@@ -228,7 +245,10 @@
     var auditMiss = window.ccAudit ? window.ccAudit.missesFor(name, from) : [];
     var auditHtml = auditMiss.length ? '<li><b>Chart / pain / behavioral audit misses (' + auditMiss.length + '):</b><ul>' + auditMiss.slice(0, 10).map(function (x) {
       return '<li>' + esc(fmt(x.date)) + ' — ' + esc(x.type) + ' audit: ' + x.items.map(esc).join(', ') + '</li>'; }).join('') + '</ul></li>' : '';
-    var missHtml = auditHtml + (m.bcma.pct !== null && m.bcma.pct <= 95 ? bcmaLine : '') + (m.painMonthly && m.painMonthly.pass / m.painMonthly.n < 0.8 ? painLine : '') +
+    var dailyHtml = m.daily.length ? '<li><b>Daily audit misses (' + m.daily.length + '):</b><ul>' + m.daily.slice(0, 10).map(function (x) {
+      return '<li>' + esc(fmt(x.date)) + ' — ' + esc((x.tags || []).join(', ')) + (x.unit ? ' (' + esc(x.unit) + ')' : '') + '</li>'; }).join('') +
+      (m.daily.length > 10 ? '<li>+ ' + (m.daily.length - 10) + ' more</li>' : '') + '</ul></li>' : '';
+    var missHtml = dailyHtml + auditHtml + (m.bcma.pct !== null && m.bcma.pct <= 95 ? bcmaLine : '') + (m.painMonthly && m.painMonthly.pass / m.painMonthly.n < 0.8 ? painLine : '') +
       (rMiss.length ? '<li><b>Fall / HAPI rounds missed (' + rMiss.length + ' of ' + rl.length + '):</b><ul>' + rMiss.slice(0, 10).map(function (x) {
         return '<li>' + esc(fmt(x.date)) + ' — ' + kn(x.kind) + ' round' + (x.missed.length ? ': ' + x.missed.map(esc).join(', ') : ' not compliant') + '</li>'; }).join('') +
         (rMiss.length > 10 ? '<li>+ ' + (rMiss.length - 10) + ' more</li>' : '') + '</ul>' + (topItems.length ? '<div>Most-missed items: ' + topItems.join(' · ') + '</div>' : '') + '</li>' : '') +
@@ -256,7 +276,7 @@
       ((s.job === 'RN' || s.job === 'LPN') ? '<tr><td>BCMA scanning (monthly Quality Metrics' + (m.qMonths.length ? ': ' + esc(m.qMonths.join(', ')) : '') + ')</td><td colspan="3">' + (m.bcma.n ? m.bcma.pass + ' / ' + m.bcma.n + ' (' + m.bcma.pct + '%) — goal 95%' : 'no data entered') + '</td></tr>' : '') +
       '<tr><td>Fall / HAPI rounds (synced from Smartsheet)</td><td colspan="3">' + (m.rounds && m.rounds.n ? m.rounds.pass + ' compliant of ' + m.rounds.n + ' (' + Math.round(m.rounds.pass / m.rounds.n * 100) + '%) — included in PLATO round above' : 'none in range') + '</td></tr>' +
       '<tr><td>PLATO fails (weekly tracker)</td><td colspan="3">' + m.platoFails + '</td></tr>' +
-      '<tr><td>Morning-audit misses</td><td colspan="3">' + m.audits + ' (' + m.auditsOpen + ' still open)</td></tr>' +
+      '<tr><td>Daily audit misses</td><td colspan="3">' + m.audits + '</td></tr>' +
       '<tr><td>Tardies / bank hours (YTD)</td><td colspan="3">' + m.tardyYtd + ' tardies · ' + m.bankYtd + ' h bank used</td></tr>' +
       '<tr><td>Coaching sessions (90 d)</td><td colspan="3">' + m.coach90 + (m.lastCoach ? ' · last ' + esc(m.lastCoach) : '') + '</td></tr></table>' +
       '<h2>Specific misses</h2>' + (missHtml ? '<ul>' + missHtml + '</ul>' : '<div>None in this period.</div>') +
@@ -285,6 +305,7 @@
 
   function render() {
     if (typeof ccLoadSyncedRounds === 'function') ccLoadSyncedRounds();
+    loadDaily();
     var host = document.getElementById('scorecard-root');
     if (!host) return;
     var days = parseInt(ui.range, 10) || 28, t = T(), staff = staffList();
@@ -343,7 +364,7 @@
       '<select id="sc-range" style="' + IN + '"><option value="7">Last 7 days</option><option value="28">Last 28 days</option><option value="90">Last 90 days</option></select>' +
       '<span style="font-size:11px;color:var(--text3);">Target</span><input id="sc-t-pct" type="number" value="' + t.pct + '" style="' + IN + 'width:60px;"><span style="font-size:11px;color:var(--text3);">% · bell ≤</span><input id="sc-t-bell" type="number" step="0.5" value="' + t.bellMins + '" style="' + IN + 'width:60px;"><span style="font-size:11px;color:var(--text3);">min</span></div></div>' +
       '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;"><thead><tr><th style="' + TH + '">Name</th>' + catCols +
-      '<th style="' + TH + '" title="BCMA scanning % from the monthly Quality Metrics data (RN/LPN)">BCMA</th><th style="' + TH + '" title="Times named on the PLATO Weekly fail lists">PLATO fails</th><th style="' + TH + '" title="Morning-audit misses logged against this person">Audit misses</th>' +
+      '<th style="' + TH + '" title="BCMA scanning % from the monthly Quality Metrics data (RN/LPN)">BCMA</th><th style="' + TH + '" title="Times named on the PLATO Weekly fail lists">PLATO fails</th><th style="' + TH + '" title="Daily Audit Check misses you added to coaching">Audit misses</th>' +
       '<th style="' + TH + '" title="Year-to-date tardies · bank hours used">Attend. YTD</th><th style="' + TH + '">Coaching 90d</th><th style="' + TH + '">Status</th></tr></thead><tbody>' +
       (body || '<tr><td colspan="' + (CATS.length + 7) + '" style="' + TD + 'color:var(--text3);">No staff in this view.</td></tr>') + '</tbody></table></div>' +
       '<div style="font-size:11px;color:var(--text3);margin-top:8px;">Status: 🔴 two or more red measures (or attendance over the write-up limit) · 🟡 one red or two yellow · measures need 3+ observations to count. Red = more than 10 points under target, yellow = under target.</div></div>' +
@@ -425,5 +446,8 @@
 
   window.ccScorecard = { render: render, metrics: metrics, print11: print11, version: 1 };
   function arm() { render(); }
+  document.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('[data-panel="scorecard"]')) { loadDaily(true); render(); }
+  });
   if (document.readyState === 'complete') setTimeout(arm, 3300); else window.addEventListener('load', function () { setTimeout(arm, 3300); });
 })();
