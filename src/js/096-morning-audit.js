@@ -233,6 +233,11 @@
     host.querySelectorAll('[data-ma-del]').forEach(function (el) { el.onclick = function () { remove(el.getAttribute('data-ma-del')); }; });
   }
 
+  window.renderMorningaudit = render;   // used when another device's changes arrive
+  document.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('[data-panel="morningaudit"]')) render();
+  });
+
   function arm() {
     if (typeof renderQualityTab === 'function' && !renderQualityTab._maWrapped) {
       var orig = renderQualityTab;

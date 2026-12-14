@@ -2264,6 +2264,7 @@ if (new URLSearchParams(location.search).get('vf')) {
     <div class="nav-dropdown">
       <div class="nav-sep-label">Metrics</div>
       <div class="nav-dropdown-item" data-panel="quality"   onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">📊</span>Quality</div>
+      <div class="nav-dropdown-item" data-panel="morningaudit" onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">🌅</span>Morning Audits</div>
       <div class="nav-dropdown-item" data-panel="scorecard" onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">🎯</span>Accountability Scorecard</div>
       <div class="nav-dropdown-item" data-panel="auditcomp" onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">📋</span>Audit Compliance</div>
       <div class="nav-dropdown-item" data-panel="stroke"    onclick="switchTabFromDD(this,'ng-quality')"><span class="di-icon">🧠</span>Stroke KPI</div>
@@ -6266,6 +6267,10 @@ if (new URLSearchParams(location.search).get('vf')) {
 </div>
 
 <!-- ══════════════ QUALITY METRICS TAB ══════════════ -->
+<div class="tab-panel" id="panel-morningaudit" style="display:none;">
+  <div id="morning-audit-card"></div>
+</div>
+
 <div class="tab-panel" id="panel-quality" style="display:none;">
   <div class="section-header">
     <div>
@@ -6285,7 +6290,6 @@ if (new URLSearchParams(location.search).get('vf')) {
     </div>
   </div>
   <div id="qual-shot-card"></div>
-  <div id="morning-audit-card"></div>
   <div id="quality-summary" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;"></div>
   <div id="quality-table"></div>
 
@@ -39852,6 +39856,11 @@ var CC_SYNC_VERSION = 'sync-v2';
     host.querySelectorAll('[data-ma-done]').forEach(function (el) { el.onchange = function () { complete(el.getAttribute('data-ma-done'), el.checked); }; });
     host.querySelectorAll('[data-ma-del]').forEach(function (el) { el.onclick = function () { remove(el.getAttribute('data-ma-del')); }; });
   }
+
+  window.renderMorningaudit = render;   // used when another device's changes arrive
+  document.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('[data-panel="morningaudit"]')) render();
+  });
 
   function arm() {
     if (typeof renderQualityTab === 'function' && !renderQualityTab._maWrapped) {
